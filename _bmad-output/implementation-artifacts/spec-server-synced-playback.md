@@ -3,7 +3,10 @@ title: 'Server-synced playback: songs uploaded temporarily, every phone plays th
 type: 'feature'
 created: '2026-12-12'
 baseline_revision: 'b1d7b6f84e22e0e6bb5a131d2510ecf85189f438'
-status: 'in-progress'
+status: 'built'
+review: quick
+review_source: pinned
+lenses_ran: ['quick']
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -120,3 +123,44 @@ The owner chose to move songs to the server, with these words: "if it goes to th
 ## Spec Change Log
 
 ## Review Triage Log
+
+### 2026-12-12 — Review pass (post-deploy; deployed early because the lock bug was live)
+- verdicts: 50 findings — high 3, medium 16, low 22, false 0, maybe-false 0 (+ intent observations)
+- findings (grouped by root cause; each reviewer row is folded into its group):
+  - `[high]` `[patch]` (edge×2) An early client `ended` (pos ≥ 1 s) advances the whole room. Fix: when the duration is known, require pos ≥ duration − 2 s.
+  - `[high]` `[patch]` (blind, edge×2) Member tokens are never revoked. Fix: revoke on disconnect after the reconnect grace, and on replace. Add a test that a former member gets 403.
+  - `[high]` `[patch]` (blind, edge) The upload XHR has no timeout or abort handling, and an unsafe JSON.parse can hang the serial chain. Fix: timeout, onabort/ontimeout, a safe parse and friendly errors.
+  - `[medium]` `[patch]` (blind, edge) Orphan uploads (PUT without add) keep their quota. Fix: release them after 60 s. `add` for an unknown file → an error to the uploader.
+  - `[medium]` `[patch]` (edge) Covers and the track count are unbounded in memory and in welcome messages. Fix: cap of 500 tracks, covers ≤64 KB counted in the room bytes.
+  - `[medium]` `[patch]` (blind) No disk budget across rooms. Fix: a global byte budget (env `DISK_BUDGET`, default 10 GB) in reserve().
+  - `[medium]` `[patch]` (blind) UI/server permission mismatch: anyone can `clear` from the console. Fix: `clear` is host-only on the server; remove and move are shown to everyone (equal control).
+  - `[medium]` `[patch]` (blind) `move` is a no-op under shuffle and has no `did` line. Fix: also reorder `order`, add a did line and a test.
+  - `[medium]` `[patch]` (blind, vgap×2, edge×2) The sleep timer lives only in the host page; "end" never fires on repeat-one or when the queue runs out; "end" with nothing playing. Fix: the server owns the sleep timer (any member can set it, visible to all), with unit tests.
+  - `[medium]` `[patch]` (blind) Listeners can't reach EQ or sleep. Fix: the settings sheet is available to all roles (EQ is per device).
+  - `[medium]` `[patch]` (blind, intent) The iOS lock tip promises more than is proven. Fix: soften the wording so it is honest about next-track/lock-screen limits.
+  - `[medium]` `[patch]` (edge, deletion) The old IndexedDB song library from the previous version stays on devices. Fix: deleteDatabase('baham') plus removal of the old keys at startup.
+  - `[medium]` `[patch]` (blind, edge) The uploader's duration alone drives the end timer; a 0 duration means no timer at all. Fix: accept duration reports from members' loadedmetadata and use the max of the plausible values.
+  - `[medium]` `[patch]` (blind) Play after the queue finished replays the last song. Fix: restart from the top of the order.
+  - `[medium]` `[patch]` (vgap) audioType (iPhone, files without a type) untested. Fix: move it to format.js with a table test.
+  - `[medium]` `[patch]` (vgap) Shuffle + add is untested. Fix: unit test.
+  - `[medium]` `[patch]` (vgap) Removing the current track while paused is untested. Fix: unit test.
+  - `[medium]` `[patch]` (vgap) The iOS no-WebAudio path is never run. Fix: an iPhone-UA e2e asserting EQ and viz are hidden and playback works.
+  - `[low]` `[patch]` (blind) player.stop() leaks intervals, listeners and mediaSession. Fix: clean them up.
+  - `[low]` `[patch]` (blind) The token in the URL breaks the preload match across reconnects. Fix: compare by track id.
+  - `[low]` `[patch]` (edge) A drag during a sync jumps the item to the top. Fix: isConnected/indexOf guard.
+  - `[low]` `[patch]` (edge, claim) The clock is applied from 1 sample. Fix: 5 quick pings before the first apply.
+  - `[low]` `[patch]` (blind) MAX_FILE is duplicated. Fix: single source in format.js.
+  - `[low]` `[reject]` (blind) An upload racing a room delete leaves an empty folder. Cleaned on restart; rare.
+  - `[low]` `[defer]` (edge, claim) The browser HTTP cache keeps songs for 12 h. It is needed for the lock-screen next track and preload; the browser evicts it. Documented.
+
+Review 2026-12-12 (quick, second pass over the uncommitted review fixes):
+- `[high]` `[patch]` A room where every phone is locked (sockets dropped) but still streaming is deleted after IDLE_MS: `member()` never postpones idleTimer. Confirmed at rooms.js:78-97.
+- `[low]` `[patch]` An upload that races a room delete subtracts its bytes from totalBytes twice (index.js:66-68 plus rooms.js:230).
+- `[medium]` `[patch]` `duration`/`ended` messages bypass the rate limit, and each accepted duration broadcasts a sync.
+- `[low]` `[patch]` Restarting after `finished` doesn't clear `played` (rooms.js:365-369 vs 346).
+- `[medium]` `[patch]` The Media Session pause does nothing on a locked phone whose socket is down.
+- `[medium]` `[intent_gap→defer, asked]` The largest reported duration wins, so one bad or VBR-skewed report blocks every real `ended` for that track. The spec does not say whose duration counts.
+- `[low]` `[reject]` The 1.5 s clock fallback can start on fewer than 5 samples. This is deliberate, so a slow network still plays (player.js:56 comment).
+- `[medium]` `[defer]` The iOS no-WebAudio path is still never run in e2e (the earlier triage item is not done).
+- `[low]` `[defer]` The e2e "host page closed" check seeks to 98.5% instead of waiting a natural minute.
+- `[false]` hostKey in localStorage: the rejoin spec takes this on, so the host keeps the same link.

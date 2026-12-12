@@ -177,3 +177,18 @@ test('when the last member leaves, the room and its files are deleted after the 
   assert.equal((await put(room, token, song)).status, 404);
   assert.ok(!readdirSync(DATA).includes(room));
 });
+
+test('a removed member\'s token can no longer upload or download', async () => {
+  const { host, room, token } = await makeRoom();
+  const l = await open();
+  l.send(JSON.stringify({ t: 'join', room, name: 'Sara' }));
+  const j = await wait(l, 'joined');
+  const { id } = JSON.parse((await put(room, token, song)).body);
+  assert.equal((await get(`/api/rooms/${room}/tracks/${id}?t=${j.token}`)).status, 200);
+  host.send(JSON.stringify({ t: 'kick', id: j.peerId }));
+  await wait(l, 'removed');
+  assert.equal((await get(`/api/rooms/${room}/tracks/${id}?t=${j.token}`)).status, 403);
+  assert.equal((await put(room, j.token, song)).status, 403);
+  l.close();
+  host.close();
+});

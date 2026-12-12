@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtTime, countsAsPlayed } from '../public/js/format.js';
+import { fmtTime, countsAsPlayed, audioType, MAX_FILE } from '../public/js/format.js';
 
 test('fmtTime formats m:ss and h:mm:ss with Latin digits', () => {
   assert.equal(fmtTime(65), '1:05');
@@ -48,4 +48,12 @@ test('vivid: every hue >= 4.5:1 with white, saturated; grey stays neutral', () =
     assert.ok(contrastWithWhite(out) >= 4.5, `${g} -> ${out}`);
     assert.ok(rgbToHsl(out)[1] < 0.12, `${g} -> ${out} turned colourful`);
   }
+});
+
+test('audioType: the type, else the extension (any case), else not audio; MAX_FILE is 60 MB', () => {
+  for (const [name, type, want] of [['x.mp3', 'audio/mpeg', 'audio/mpeg'], ['x.M4A', '', 'audio/mp4'], ['x.flac', '', 'audio/flac'], ['x.opus', '', 'audio/ogg'],
+    ['x.WAV', '', 'audio/wav'], ['x.txt', '', ''], ['noext', '', ''], ['x.mp3', 'audio/x-custom', 'audio/x-custom'], ['x.jpg', 'image/jpeg', '']]) {
+    assert.equal(audioType({ name, type }), want, `${name} ${type}`);
+  }
+  assert.equal(MAX_FILE, 60 * 1024 * 1024);
 });

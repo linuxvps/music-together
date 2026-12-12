@@ -30,6 +30,7 @@ for (const d of readdirSync(DATA_DIR)) if (ROOM_ID.test(d)) rmSync(join(DATA_DIR
 
 const hub = new RoomHub({
   idleMs: Number(process.env.ROOM_IDLE_MS) || undefined, // tests only; default 10 min
+  diskBudget: Number(process.env.DISK_BUDGET) || undefined, // bytes across all rooms; default 10 GB
   onDelete: (room, file) => rm(join(DATA_DIR, room, file || ''), { recursive: true, force: true }).catch(() => {}),
 });
 
@@ -44,7 +45,7 @@ async function tracks(req, res, roomId, fileId, token) {
   if (req.method === 'PUT') res.shouldKeepAlive = false;
   const room = hub.rooms.get(roomId);
   if (!room) return reply(res, 404, 'This room has ended');
-  if (!room.tokens.has(token)) return reply(res, 403, 'Not a member of this room');
+  if (!hub.member(room, token)) return reply(res, 403, 'Not a member of this room');
   if (req.method === 'PUT' && fileId === undefined) return upload(req, res, room);
   if ((req.method === 'GET' || req.method === 'HEAD') && fileId !== undefined) return download(req, res, room, fileId);
   reply(res, 405);
@@ -56,7 +57,7 @@ async function upload(req, res, room) {
   const len = Number(req.headers['content-length']);
   if (!Number.isInteger(len) || len <= 0) return reply(res, 411, 'Length required');
   if (len > MAX_FILE) return reply(res, 413, 'Too big. The limit is 60 MB.');
-  if (!hub.reserve(room, len)) return reply(res, 507, 'The room is full (1 GB of songs)');
+  if (!hub.reserve(room, len)) return reply(res, 507, 'No room for more songs right now');
   const id = randomBytes(8).toString('hex'), dir = join(DATA_DIR, room.id), path = join(dir, id);
   try {
     mkdirSync(dir, { recursive: true });
@@ -64,7 +65,7 @@ async function upload(req, res, room) {
     if ((await stat(path)).size !== len) throw new Error('short upload');
     if (hub.rooms.get(room.id) !== room) throw new Error('room gone');
   } catch {
-    hub.release(room, len);
+    if (hub.rooms.get(room.id) === room) hub.release(room, len); // a deleted room already gave its bytes back
     await rm(path, { force: true }).catch(() => {});
     if (!res.headersSent && !res.destroyed) reply(res, hub.rooms.get(room.id) === room ? 400 : 404, 'Upload failed');
     return;

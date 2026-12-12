@@ -51,16 +51,21 @@ const instrument = () => {
   window.__pcs = []; // nothing may open a WebRTC connection any more
   const O = window.RTCPeerConnection; window.RTCPeerConnection = function (...a) { const pc = new O(...a); window.__pcs.push(pc); return pc; };
   const A = window.Audio; window.__audios = []; window.Audio = function (...a) { const x = new A(...a); window.__audios.push(x); return x; }; window.Audio.prototype = A.prototype;
+  const W = window.WebSocket; window.__wss = [];
+  window.WebSocket = function (url, ...a) { const ws = new W(window.__wsBlock ? 'ws://127.0.0.1:9/' : url, ...a); window.__wss.push(ws); return ws; }; window.WebSocket.prototype = W.prototype;
   delete Navigator.prototype.wakeLock; // the site runs on plain HTTP, where there is no Wake Lock: exercise the video fallback
 };
 async function page(w = 390, h = 844, extra = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, ...extra });
   await ctx.addInitScript(instrument);
-  const p = await ctx.newPage();
+  return watch(await ctx.newPage());
+}
+function watch(p) {
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => m.type() === 'error' && errors.push(`${restarted ? 'R:' : ''}${m.text()}`));
   return p;
 }
+const sysLines = (p) => p.evaluate(() => [...document.querySelectorAll('#chatLog li.sys')].map((li) => li.textContent));
 const within = (p, fn, arg, ms) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${msg}`); if (!ok) process.exitCode = 1; };
 const shot = (p, n) => p.screenshot({ path: join(OUT, `${n}.png`) });
@@ -155,7 +160,7 @@ try {
   check(await within(host, () => !window.__audios[0].paused && window.__audios[0].currentTime > 0.3, null, 5000), 'host plays the song itself, from the server');
   await shot(host, '04-host-playing-alone');
 
-  const lis = await page();
+  let lis = await page();
   await lis.goto(link);
   check(/نیما.*invited you/.test(await lis.textContent('#joinTitle')), 'join page: "‹name› invited you"');
   await shot(lis, '05-join');
@@ -288,6 +293,7 @@ try {
     check(await titleIs(host, want) && await titleIs(lis, want), `${who} taps an Up next row: "${want}" plays`);
   }
   check(/سارا/.test(await host.textContent('#peopleCard')) && /نیما/.test(await lis.textContent('#peopleCard')), 'People card: host sees the listener, listener sees the host');
+  check(await lis.evaluate(() => getComputedStyle(document.getElementById('lockBtn')).display === 'none') && await host.evaluate(() => getComputedStyle(document.getElementById('lockBtn')).display !== 'none'), 'Lock room: shown to the host, hidden for a listener');
   // A message from the host shows as unread in the listener's top bar while the Chat card is off screen.
   await lis.evaluate(() => scrollTo(0, 0));
   await lis.waitForTimeout(300);
@@ -297,6 +303,35 @@ try {
   await lis.click('#chatTopBtn');
   check(await within(lis, () => document.querySelector('#chatTopBtn .badge').classList.contains('hide'), null, 3000), 'top-bar chat button scrolls to the Chat card, which clears unread');
   for (const [p, n] of [[host, 'host'], [lis, 'listener']]) { const left = await arabicLeft(p, ALLOWED); check(!left.length, `no Persian UI text on ${n} ${left.length ? JSON.stringify(left.slice(0, 5)) : ''}`); }
+
+  // Rejoin: (a) a listener reloads and is straight back in, in sync, with no join form and no left/joined lines.
+  const lines0 = (await sysLines(host)).length;
+  await lis.reload();
+  check(await within(lis, () => /Listening with|paused/.test(document.getElementById('statusText').textContent), null, 10000) && await lis.isHidden('#join'), 'rejoin: a listener who reloads is back in the room without the join form');
+  const r1 = await inSync([host, lis], 0.5, 8000);
+  check(r1.ok, `rejoin: after the reload she plays in sync ${JSON.stringify(r1)}`);
+  // (b) Her connection is cut for 5 s: the seat is kept and reclaimed, nobody sees "left"/"joined".
+  await lis.evaluate(() => { window.__wsBlock = true; window.__wss.at(-1).close(); });
+  await lis.waitForTimeout(5000);
+  check(await host.evaluate(() => /سارا/.test(document.getElementById('peopleList').textContent)), 'rejoin: while she is offline, the host still lists her');
+  await lis.evaluate(() => { window.__wsBlock = false; });
+  check(await within(lis, () => window.__wss.at(-1).readyState === 1 && /Listening with|paused/.test(document.getElementById('statusText').textContent), null, 15000), 'rejoin: her connection comes back by itself');
+  await host.waitForTimeout(500);
+  const newLines = (await sysLines(host)).slice(lines0);
+  check(!newLines.some((l) => /left|joined|is back/.test(l)), `rejoin: no left/joined lines on the host for a reload or a 5 s drop ${JSON.stringify(newLines)}`);
+  check(await host.evaluate(() => [...document.querySelectorAll('#peopleList .qt')].filter((e) => e.textContent === 'سارا').length === 1), 'rejoin: her seat was reclaimed (listed once)');
+  // (c) Closed tab, then the landing page: Recent rooms lists the room; one tap rejoins.
+  const lisCtx = lis.context();
+  await lis.close();
+  lis = watch(await lisCtx.newPage());
+  await lis.goto(URL);
+  check(await lis.isVisible('#recent') && /نیما.*'s room/.test(await lis.textContent('#recentList')) && /Listener · just now/.test(await lis.textContent('#recentList')), 'landing: Recent rooms lists the room with host name, role and time');
+  check(/^Rejoin .*نیما.*'s room, just now$/.test(await lis.getAttribute('#recentList .qplay', 'aria-label')), 'landing: the Recent row is a button named "Rejoin <name>\'s room, just now"');
+  await shot(lis, '01b-landing-recent');
+  await lis.click('#recentList .qplay');
+  check(await within(lis, () => /Listening with|paused/.test(document.getElementById('statusText').textContent), null, 10000), 'landing: one tap on a Recent room rejoins');
+  const r2 = await inSync([host, lis], 0.5, 8000);
+  check(r2.ok, `landing: rejoined from Recent rooms, in sync ${JSON.stringify(r2)}`);
 
   // Keep screen on, turned off: released, and the choice survives a reload.
   await host.click('#keepAwake');
@@ -318,7 +353,7 @@ try {
   await lis.waitForTimeout(1500);
   const alone = await inSync([lis, lis2], 0.5, 5000);
   check(alone.ok, `host page closed: the two listeners keep playing, in sync ${JSON.stringify(alone)}`);
-  check(await chatHas(lis, 'نیما.? left'), 'host page closed: chat says the host left');
+  check(await lis.evaluate(() => /نیما/.test(document.getElementById('peopleList').textContent)) && !(await chatHas(lis, 'نیما.? left', 500)), 'host page closed: the host keeps their seat during the reconnect grace (no "left" line)');
   const before = await lis.textContent('#title');
   await seekTo(lis2, 985);
   check(await within(lis, (t) => document.getElementById('title').textContent !== t, before, 8000) && await within(lis2, (t) => document.getElementById('title').textContent !== t, before, 3000),
@@ -366,6 +401,26 @@ try {
   await bad.click('#joinForm button');
   await bad.waitForFunction(() => /This room is closed/.test(document.getElementById('panelTitle').textContent));
   check(true, 'no-room state panel');
+  // (d) Recent rooms: an expired entry is hidden, and a closed room's entry is removed when tapped.
+  const hist = await page();
+  await hist.goto(URL);
+  await hist.evaluate(() => localStorage.setItem('baham.rooms', JSON.stringify([
+    { room: 'zzzzzz', role: 'listener', name: 'a', hostName: 'Gone', token: 'f'.repeat(32), at: Date.now() - 60_000 },
+    { room: 'yyyyyy', role: 'listener', name: 'a', hostName: 'Old', token: 'f'.repeat(32), at: Date.now() - 13 * 3600_000 }])));
+  await hist.reload();
+  check(/Gone/.test(await hist.textContent('#recentList')) && !/Old/.test(await hist.textContent('#recentList')), 'Recent rooms: an entry older than 12 h is hidden');
+  await hist.click('#recentList .qplay');
+  check(await within(hist, () => /This room is closed/.test(document.getElementById('panelTitle').textContent), null, 8000)
+    && await hist.evaluate(() => !JSON.parse(localStorage.getItem('baham.rooms')).some((e) => e.room === 'zzzzzz')), 'Recent rooms: a closed room shows "This room is closed" and its entry is removed');
+  await hist.goto(URL);
+  check(await hist.isHidden('#recent'), 'Recent rooms: nothing left, the section is hidden');
+  // Remove (x) deletes an entry.
+  await hist.evaluate(() => localStorage.setItem('baham.rooms', JSON.stringify([{ room: 'xxxxxx', role: 'host', name: 'a', hostName: 'a', hostKey: 'f'.repeat(32), at: Date.now() }])));
+  await hist.reload();
+  check(/Your room/.test(await hist.textContent('#recentList')) && /^Remove Your room from recent rooms$/.test(await hist.getAttribute('#recentList .rm', 'aria-label')), 'Recent rooms: the host row says "Your room" and has a named remove button');
+  await hist.click('#recentList .rm');
+  check(await hist.isHidden('#recent') && await hist.evaluate(() => JSON.parse(localStorage.getItem('baham.rooms')).length === 0), 'Recent rooms: x removes the entry from the list and from storage');
+  await hist.context().close();
   await shot(bad, '11-listener-noroom');
   { const left = await arabicLeft(bad); check(!left.length, `no Persian UI text on the no-room page ${left.length ? JSON.stringify(left.slice(0, 5)) : ''}`); }
 
@@ -423,6 +478,57 @@ try {
   await ph.waitForFunction(() => document.getElementById('inviteLink').value.includes('?r='));
   await ph.waitForTimeout(600);
   check(!(await ph.evaluate(() => document.getElementById('inviteSheet').classList.contains('open'))), 'invite sheet does not reopen after a host reload');
+  // The host closes the tab and comes back later from the landing page: "Your room" reclaims the same room as host.
+  const phLink = await ph.inputValue('#inviteLink'), phCtx = ph.context();
+  await ph.close();
+  const ph2 = watch(await phCtx.newPage());
+  await ph2.goto(URL);
+  check(/Your room/.test(await ph2.textContent('#recentList')), 'host landing: Recent rooms shows "Your room"');
+  await ph2.click('#recentList .qplay');
+  await ph2.waitForFunction(() => document.getElementById('inviteLink').value.includes('?r='));
+  check((await ph2.inputValue('#inviteLink')) === phLink && await within(ph2, () => document.querySelectorAll('#queue li').length === 4, null, 5000), 'host rejoins from Recent rooms: same link, same queue');
+  // Presence: (d) a listener's connection drops; the host's People list shows her offline, then online again.
+  const saraState = (ms, re, not) => within(ph2, ([re, not]) => { const t = [...document.querySelectorAll('#peopleList li')].find((li) => /Sara/.test(li.textContent))?.querySelector('.qa').textContent || ''; return new RegExp(re).test(t) && !(not && new RegExp(not).test(t)); }, [re, not], ms);
+  await pl.evaluate(() => { window.__wsBlock = true; window.__wss.at(-1).close(); });
+  check(await saraState(5000, 'offline · 1 min'), 'presence: a dropped listener shows "offline · 1 min" on the host');
+  await pl.evaluate(() => { window.__wsBlock = false; });
+  check(await saraState(15000, 'online', 'offline'), 'presence: back online, "online" again');
+  // (a) The host removes her, after a confirmation.
+  await ph2.click('#statusPill');
+  await ph2.waitForTimeout(400);
+  check(await ph2.getAttribute('#peopleList [data-kick]', 'aria-label') === 'Remove Sara' && await pl.evaluate(() => !document.querySelector('#peopleList [data-kick]')), 'People: the host has a "Remove Sara" button; listeners have none');
+  await ph2.click('#peopleList [data-kick]');
+  check(await ph2.evaluate(() => document.getElementById('kickDialog').open && /Remove Sara\?/.test(document.getElementById('kickTitle').textContent)
+    && /rejoin with the link unless you lock the room/.test(document.getElementById('kickDialog').textContent)), 'remove asks "Remove Sara?" and explains the link still works unless locked');
+  await shot(ph2, '15-remove-confirm');
+  await ph2.click('#kickDialog button[value="cancel"]');
+  check(await ph2.evaluate(() => !document.getElementById('kickDialog').open) && /Sara/.test(await ph2.textContent('#peopleList')), 'Cancel keeps her');
+  await ph2.click('#peopleList [data-kick]');
+  await ph2.click('#kickDialog button[value="remove"]');
+  check(await within(pl, () => /You were removed from the room/.test(document.getElementById('panelTitle').textContent) && /Back to start/.test(document.getElementById('panelActions').textContent)
+    && window.__audios[0].paused, null, 5000), 'removed: her page shows "You were removed from the room" with "Back to start", and her audio stops');
+  check(await within(pl, () => import('/js/keepawake.js').then((k) => !k.isOn()), null, 3000), 'removed: her keep-awake is released');
+  check(await within(ph2, () => !/Sara/.test(document.getElementById('peopleList').textContent) && /removed .*Sara/.test(document.getElementById('chatLog').textContent)
+    && !/Sara.? left/.test(document.getElementById('chatLog').textContent), null, 3000), 'removed: the host\'s People list drops her and chat says "‹host› removed Sara" (no "left" line)');
+  await shot(pl, '16-removed');
+  // (b) She reloads: still out. Her old token can't get back in, and Recent rooms no longer lists the room.
+  await pl.reload();
+  check(await within(pl, () => /You were removed from the room/.test(document.getElementById('panelTitle').textContent), null, 8000), 'removed: after a reload she is still out (not reconnected)');
+  await pl.goto(URL);
+  check(await pl.isHidden('#recent'), 'removed: the room is gone from her Recent rooms');
+  // (c) Lock: a new person can't join; after unlocking they can.
+  await ph2.click('#lockBtn');
+  check(await within(ph2, () => document.getElementById('lockBtn').getAttribute('aria-pressed') === 'true' && /locked the room/.test(document.getElementById('chatLog').textContent), null, 3000), 'lock: the toggle is pressed and chat says "locked the room"');
+  const newbie = await page(360, 640);
+  await join_(newbie, phLink, 'Newbie');
+  check(await within(newbie, () => /This room is locked/.test(document.getElementById('panelTitle').textContent), null, 8000), 'lock: a new person opening the link sees "This room is locked"');
+  await shot(newbie, '17-locked');
+  await ph2.click('#lockBtn');
+  check(await within(ph2, () => document.getElementById('lockBtn').getAttribute('aria-pressed') === 'false', null, 3000), 'unlock: the toggle is released');
+  await join_(newbie, phLink, 'Newbie');
+  check(await within(newbie, () => /Listening with|paused/.test(document.getElementById('statusText').textContent), null, 10000), 'unlock: the new person can join');
+  await newbie.context().close();
+  await ph2.keyboard.press('Escape');
 
   // A bigger room: one host, five listeners, all playing the same song in step.
   const mh = await page();
@@ -468,7 +574,7 @@ try {
   check(await desk.evaluate(() => document.getElementById('title').textContent === 'Broken Cover' && document.getElementById('cover').src.startsWith('data:image/png')), 'corrupt embedded cover: generated art instead');
   // The server restart above makes reconnect attempts fail on purpose, and songs still loading from the old room
   // instance get 403 (same room id, new tokens) until the page has rejoined.
-  const real = errors.filter((e) => !/WebSocket connection|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED/.test(e) && !/^R:.*status of 403/.test(e));
+  const real = errors.filter((e) => !/WebSocket connection|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED/.test(e) && !/^R:.*(status of 403|ERR_CONNECTION_RESET)/.test(e));
   check(real.length === 0, `no page errors ${real.length ? JSON.stringify(real.slice(0, 5)) : ''}`);
 } catch (e) { console.log('FAIL', e.message.split('\n').slice(0, 6).join(' | ')); process.exitCode = 1; }
 finally { await browser.close(); server.kill(); }

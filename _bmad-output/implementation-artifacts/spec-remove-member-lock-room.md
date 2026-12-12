@@ -2,7 +2,11 @@
 title: 'Host can remove a member from the room and lock the room; presence shown in People'
 type: 'feature'
 created: '2026-12-12'
-status: 'ready-for-dev'
+baseline_revision: '423b7d12d610b05a7289bd6c8d1244caba1150c8'
+status: 'built'
+review: quick
+review_source: pinned
+lenses_ran: ['quick']
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -83,3 +87,12 @@ deferred: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+Review 2026-12-12 (quick; implementation was found already in the working tree after the interrupted run):
+- `[medium]` `[patch]` #lockBtn shows for listeners: #peopleSheet is outside `.room`, so `.room.listener .host-only` misses it. Confirmed at index.html:274-278 and app.css:274-275.
+- `[low]` `[patch]` The removed-panel text says "can't rejoin", which contradicts the Never rule.
+- `[medium]` `[patch]` Reclaiming a seat after the grace skips MAX_LISTENERS (shared with the rejoin review).
+- `[medium]` `[patch]` The status pill opens Invite when the only other member is offline, so Remove can't be reached from the pill. Confirmed at player.js:277-284.
+- `[low]` `[defer]` A removed member's Recent entry is kept as a hidden `removed` marker (with its token) instead of being deleted, as the spec says.
+- `[low]` `[defer]` The e2e (a) test does not check that the host's People count drops.
+- `[low]` `[defer]` The lock toggle changes both its label and aria-pressed, so the state is announced twice.

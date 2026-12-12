@@ -6,6 +6,11 @@ export function fmtTime(sec) {
   return (h ? `${h}:` : '') + `${mm}:${String(s).padStart(2, '0')}`;
 }
 
+export const MAX_FILE = 60 * 1024 * 1024; // per song, checked on both sides
+export const EXT_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav' };
+/** The audio MIME type to upload with ('' = not audio). iPhones often give files no type, so the extension decides. */
+export const audioType = (f) => (String(f.type || '').startsWith('audio/') ? f.type : EXT_TYPES[/\.(\w+)$/.exec(f.name || '')?.[1]?.toLowerCase()] || '');
+
 /** A song you move off counts as played after 30 s or half of it (a skip at 0:05 of 3:00 doesn't, 1:40 does). */
 export const countsAsPlayed = (pos, dur) => pos >= 30 || (dur > 0 && pos >= dur / 2);
 

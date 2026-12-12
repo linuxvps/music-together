@@ -4,19 +4,18 @@
 import { $, show, toast, setStatus, fmtTime, iso, store, coverFor, paintRange, svg, queueRow, setRowState, queueCount, renderUpNext, mirrorPeople, isIOS } from './ui.js';
 import { readTags } from './id3.js';
 import { startVisualizer } from './visualizer.js';
+import { MAX_FILE, audioType } from './format.js';
 
-export const MAX_FILE = 60 * 1024 * 1024;
 const DRIFT = 0.35; // seconds off the server timeline before we seek
 const SEARCH_MIN = 12; // queue search only appears for longer queues
-const EXT_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav' };
-/** The audio MIME type to upload with ('' = not audio). iPhones often give files no type, so the extension decides. */
-export const audioType = (f) => (String(f.type || '').startsWith('audio/') ? f.type : EXT_TYPES[/\.(\w+)$/.exec(f.name || '')?.[1]?.toLowerCase()] || '');
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 const REPEAT_LABEL = { off: 'Repeat: off', all: 'Repeat: all', one: 'Repeat: this song' };
 
 /** Call inside the click that enters the room (a user gesture), so audio is unlocked. */
 export function startPlayer(sig, { role, social }) {
   const host = role === 'host';
+  const life = new AbortController(), L = { signal: life.signal }, timers = [];
+  const every = (fn, ms) => timers.push(setInterval(fn, ms));
   if (navigator.audioSession) navigator.audioSession.type = 'playback'; // iOS: don't obey the silent switch
   const audio = new Audio();
   audio.preload = 'auto';
@@ -54,16 +53,19 @@ export function startPlayer(sig, { role, social }) {
   const urlOf = (id) => `/api/rooms/${room}/tracks/${id}?t=${token}`;
   const byId = (id) => st?.queue.items.find((t) => t.id === id);
 
+  // Playback waits for the first 5 clock samples (or 1.5 s), so a joiner never starts at a guessed position.
+  let clockOk = false, fresh = 0;
+  const clockReady = () => { if (!clockOk) { clockOk = true; if (st) apply(); } };
   sig.on('pong', ({ c, s }) => {
     const now = Date.now();
     if (now - c > 3000) return; // a stale answer measures nothing
     samples.push(s - (c + now) / 2);
     if (samples.length > 9) samples.shift();
     offset = median(samples);
-    if (st) apply();
+    if (++fresh >= 5) clockReady(); else if (clockOk && st) apply();
   });
   const syncClock = () => { for (let i = 0; i < 5; i++) setTimeout(() => sig.send({ t: 'ping', c: Date.now() }), i * 150); };
-  setInterval(syncClock, 30_000);
+  every(syncClock, 30_000);
 
   /** created/joined: a fresh snapshot of the room. */
   function welcome(m) {
@@ -72,11 +74,14 @@ export function startPlayer(sig, { role, social }) {
       toast('Room restarted — add songs again', { ms: 6000 });
       social.system('Room restarted — add songs again');
       for (const a of [audio, preload]) a.removeAttribute('src');
+      loaded = preloaded = null;
     }
-    inst = m.inst; room = m.room; token = m.token; me = m.peerId; // older tokens stay valid, so the song keeps loading
+    inst = m.inst; room = m.room; token = m.token; me = m.peerId;
     Object.assign(covers, m.covers);
+    if (!clockOk) { fresh = 0; setTimeout(clockReady, 1500); }
     syncClock();
     setPeople(m.people, true);
+    setLocked(m.locked);
     sync(m);
   }
 
@@ -92,10 +97,11 @@ export function startPlayer(sig, { role, social }) {
   }
 
   /* ---------- playing in step with the server ---------- */
-  let blocked = false, lead = 0, corrected = 0;
+  let blocked = false, lead = 0, corrected = 0, preloaded = null;
   function apply() {
     const p = st?.play;
     setPlayingUi();
+    if (!clockOk) return;
     if (!p?.trackId || !room) {
       if (audio.getAttribute('src')) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
       loaded = null;
@@ -103,8 +109,8 @@ export function startPlayer(sig, { role, social }) {
     }
     if (loaded !== p.trackId) { loaded = p.trackId; audio.src = urlOf(p.trackId); }
     const next = st.queue.next;
-    if (!next || next === p.trackId) preload.removeAttribute('src');
-    else if (!preload.src.endsWith(urlOf(next))) preload.src = urlOf(next);
+    if (!next || next === p.trackId) { preload.removeAttribute('src'); preloaded = null; }
+    else if (preloaded !== next) { preloaded = next; preload.src = urlOf(next); }
     const t = target(), dur = audio.duration;
     const over = dur > 0 && t >= dur - 0.05; // the server hasn't advanced yet; never restart the song
     if (p.paused || over) { if (!audio.paused) audio.pause(); }
@@ -116,7 +122,7 @@ export function startPlayer(sig, { role, social }) {
       corrected = performance.now();
     }
   }
-  setInterval(() => st && apply(), 2000);
+  every(() => st && apply(), 2000);
 
   function play() {
     ctx?.resume();
@@ -137,7 +143,12 @@ export function startPlayer(sig, { role, social }) {
     sig.send({ t: 'ended', id: p.trackId, epoch: p.epoch });
   }
   audio.addEventListener('ended', () => { if (st?.play.trackId === loaded) reportEnded(); });
-  audio.addEventListener('loadedmetadata', () => st && apply());
+  audio.addEventListener('loadedmetadata', () => {
+    if (!st) return;
+    const t = byId(loaded);
+    if (t && Number.isFinite(audio.duration) && audio.duration > (t.duration || 0) + 0.5) sig.send({ t: 'duration', id: t.id, d: audio.duration });
+    apply();
+  });
   // A seek takes a moment to land; learn how long, and aim that far ahead next time.
   // ponytail: only the seek latency is learned, not buffering stalls after it; the 2 s tick corrects those.
   audio.addEventListener('seeked', () => {
@@ -158,7 +169,7 @@ export function startPlayer(sig, { role, social }) {
     syncClock();
     if (!st.play.paused && audio.paused && !blocked) toast('Back — catching up…');
     apply();
-  });
+  }, L);
 
   /* ---------- now playing ---------- */
   function setPlayingUi() {
@@ -214,7 +225,7 @@ export function startPlayer(sig, { role, social }) {
   }
 
   let seeking = false;
-  setInterval(() => {
+  every(() => {
     if (!st?.play.trackId) return;
     const dur = byId(st.play.trackId)?.duration || audio.duration || 0;
     const cur = Math.max(0, Math.min(dur || Infinity, target()));
@@ -227,35 +238,50 @@ export function startPlayer(sig, { role, social }) {
   }, 250);
 
   /* ---------- people + status ---------- */
-  sig.on('people', (m) => setPeople(m.list));
+  sig.on('people', (m) => { setPeople(m.list); setLocked(m.locked); });
+  const gone = new Set(), kicked = new Set();
   function setPeople(list = [], quiet = false) {
     if (!quiet) {
       const before = new Set(people.map((p) => p.id)), now = new Set(list.map((p) => p.id));
-      for (const p of list) if (!before.has(p.id) && p.id !== me) { social.system(`${iso(p.name)} joined`); toast(`${iso(p.name)} joined`); }
-      for (const p of people) if (!now.has(p.id) && p.id !== me) social.system(`${iso(p.name)} left`);
+      // A member who left (after the server's reconnect grace) and returns with their seat is "back", not new.
+      for (const p of list) if (!before.has(p.id) && p.id !== me) { const w = `${iso(p.name)} ${gone.has(p.id) ? 'is back' : 'joined'}`; social.system(w); toast(w); }
+      for (const p of people) if (!now.has(p.id) && p.id !== me && !kicked.has(p.id)) { social.system(`${iso(p.name)} left`); gone.add(p.id); }
     }
     people = list;
+    renderPeople();
+    status();
+  }
+  /** People with presence: "online", or "offline · 3 min" while their seat waits for them. The host can remove others. */
+  function renderPeople() {
     $('peopleList').replaceChildren(...people.map((p) => {
       const li = document.createElement('li');
       li.innerHTML = `<span class="thumb">${svg('headphones')}</span><div class="qm"><div class="qt" dir="auto"></div><div class="qa"></div></div>`;
       li.querySelector('.qt').textContent = p.name;
-      li.querySelector('.qa').textContent = [p.host && 'Host', p.id === me && 'You'].filter(Boolean).join(' · ') || 'Listening';
+      const presence = p.online === false ? `offline · ${Math.max(1, Math.round((serverNow() - p.since) / 60_000))} min` : 'online';
+      li.querySelector('.qa').textContent = [p.host && 'Host', p.id === me && 'You', presence].filter(Boolean).join(' · ');
+      li.classList.toggle('offline', p.online === false);
+      if (host && !p.host && p.id !== me) {
+        const b = Object.assign(document.createElement('button'), { type: 'button', className: 'icon rm', innerHTML: svg('x', 'sm') });
+        b.dataset.kick = p.id;
+        b.setAttribute('aria-label', `Remove ${p.name}`);
+        li.append(b);
+      }
       return li;
     }));
     mirrorPeople();
-    status();
   }
+  every(() => people.some((p) => p.online === false) && renderPeople(), 30_000);
 
   function status() {
     if (!room) return;
-    const others = people.filter((p) => p.id !== me), playing = st?.play.trackId && !st.play.paused;
+    const others = people.filter((p) => p.id !== me && p.online !== false), playing = st?.play.trackId && !st.play.paused;
     if (!others.length) setStatus(host ? 'Alone · tap to invite' : 'Only you are here', host ? 'warn' : 'ok');
     else {
       const who = others.length === 1 ? iso(others[0].name) : `${others.length} people`;
       setStatus(playing || !st?.play.trackId ? `Listening with ${who}` : `With ${who} · paused`, 'ok');
     }
     if (!host) return;
-    const pill = $('statusPill'), sheet = others.length ? 'peopleSheet' : 'inviteSheet';
+    const pill = $('statusPill'), sheet = people.some((p) => p.id !== me) ? 'peopleSheet' : 'inviteSheet';
     pill.dataset.sheet = sheet;
     pill.setAttribute('aria-controls', sheet);
     pill.setAttribute('aria-label', sheet === 'inviteSheet' ? 'Invite someone' : "Who's here");
@@ -265,7 +291,7 @@ export function startPlayer(sig, { role, social }) {
   /* ---------- what people did, as chat lines ---------- */
   const adds = new Map(); // coalesces "Sara added 2 songs" from songs that arrive one by one
   let addsTimer;
-  sig.on('did', ({ name, a, title, t, on, mode }) => {
+  sig.on('did', ({ name, a, title, t, on, mode, id, v }) => {
     if (a === 'add') {
       adds.set(name, (adds.get(name) || 0) + 1);
       clearTimeout(addsTimer);
@@ -275,10 +301,32 @@ export function startPlayer(sig, { role, social }) {
       }, 1500);
       return;
     }
+    if (a === 'goodnight') { social.system('Sleep timer: paused. Good night 🌙'); return toast('Good night 🌙'); }
+    if (a === 'sleep') return social.system(`${iso(name)} ${v === 'end' ? 'set the music to stop after this song' : v ? `set a sleep timer: ${v} min` : 'turned the sleep timer off'}`);
+    if (a === 'kick') { kicked.add(id); return social.system(`${iso(name)} removed ${iso(title)}`); }
+    if (a === 'lock') { const l = `${iso(name)} ${on ? 'locked' : 'unlocked'} the room`; social.system(l); return toast(l); }
     const what = { pause: 'paused', resume: 'resumed', next: 'skipped', prev: 'went back', play: `picked ${iso(title)}`, seek: `jumped to ${fmtTime(t)}`,
-      shuffle: `turned shuffle ${on ? 'on' : 'off'}`, repeat: REPEAT_LABEL[mode]?.toLowerCase(), remove: `removed ${iso(title)}`, clear: 'cleared the queue' }[a];
+      shuffle: `turned shuffle ${on ? 'on' : 'off'}`, repeat: REPEAT_LABEL[mode]?.toLowerCase(), remove: `removed ${iso(title)}`, clear: 'cleared the queue', move: `moved ${iso(title)}` }[a];
     if (what) social.system(`${iso(name)} ${what}`);
   });
+
+  /* ---------- host: remove a member (with a confirmation), lock the room ---------- */
+  function setLocked(on) {
+    $('lockBtn').setAttribute('aria-pressed', !!on);
+    $('lockBtn').textContent = on ? 'Room locked · tap to unlock' : 'Lock room';
+  }
+  if (host) {
+    $('lockBtn').onclick = () => sig.send({ t: 'lock', on: $('lockBtn').getAttribute('aria-pressed') !== 'true' }) || toast("You're offline, reconnecting…");
+    document.addEventListener('click', (e) => {
+      const id = e.target.closest('[data-kick]')?.dataset.kick, p = people.find((x) => x.id === id);
+      if (!p) return;
+      const d = $('kickDialog');
+      $('kickTitle').textContent = `Remove ${p.name}?`;
+      d.onclose = () => { if (d.returnValue === 'remove') sig.send({ t: 'kick', id }); };
+      d.returnValue = '';
+      d.showModal();
+    }, L);
+  }
 
   /* ---------- controls: every member's change goes to the server, everyone follows ---------- */
   const control = (data) => sig.send({ t: 'control', data }) || toast("You're offline, reconnecting…");
@@ -298,7 +346,7 @@ export function startPlayer(sig, { role, social }) {
   $('seek').addEventListener('change', () => { seeking = false; if (st?.play.trackId) control({ a: 'seek', t: seekTo() }); });
 
   if ('mediaSession' in navigator) {
-    const h = { play: () => { play(); control({ a: 'resume' }); }, pause: () => control({ a: 'pause' }),
+    const h = { play: () => { play(); control({ a: 'resume' }); }, pause: () => { if (!sig.send({ t: 'control', data: { a: 'pause' } })) audio.pause(); }, // offline (locked phone): at least stop here
       nexttrack: () => control({ a: 'next' }), previoustrack: () => control({ a: 'prev' }),
       seekto: (d) => control({ a: 'seek', t: d.seekTime }),
       seekbackward: () => st && control({ a: 'seek', t: target() - 10 }), seekforward: () => st && control({ a: 'seek', t: target() + 10 }) };
@@ -312,7 +360,7 @@ export function startPlayer(sig, { role, social }) {
     show('qTools', searchable);
     const s = searchable ? $('qSearch').value.trim().toLowerCase() : '';
     const shown = items.filter((t) => !s || `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(s));
-    $('queue').replaceChildren(...shown.map((t) => { const li = queueRow(t, { handle: host && !s, remove: host }); setRowState(li, t.state); return li; }));
+    $('queue').replaceChildren(...shown.map((t) => { const li = queueRow(t, { handle: !s, remove: true }); setRowState(li, t.state); return li; }));
     $('qCount').textContent = queueCount(items.map((t) => t.state));
     // Up next in play order (shuffle included), starting after the current song.
     const i = q.order.indexOf(st.play.trackId), o = [...q.order.slice(i + 1), ...q.order.slice(0, i + 1)];
@@ -336,6 +384,8 @@ export function startPlayer(sig, { role, social }) {
   if (host) {
     $('qSearch').oninput = () => st && renderQueue();
     $('qClear').onclick = () => { if (confirm('Clear the whole queue for everyone?')) control({ a: 'clear' }); };
+  }
+  {
     const move = (id, to) => control({ a: 'move', id, t: to });
     $('queue').addEventListener('keydown', (e) => {
       const h = e.target.closest('.handle');
@@ -361,7 +411,8 @@ export function startPlayer(sig, { role, social }) {
       const up = () => {
         li.classList.remove('dragging');
         h.removeEventListener('pointermove', onMove);
-        move(li.dataset.id, [...list.children].indexOf(li));
+        const to = [...list.children].indexOf(li); // -1: a sync re-rendered the list mid-drag
+        if (li.isConnected && to >= 0) move(li.dataset.id, to);
       };
       h.addEventListener('pointermove', onMove);
       h.addEventListener('pointerup', up, { once: true });
@@ -399,15 +450,26 @@ export function startPlayer(sig, { role, social }) {
     const { id } = await put(f, type, onProgress);
     if (!sig.send({ t: 'add', id, title: tag.title || f.name, artist: tag.artist || '', album: tag.album || '', duration, cover })) throw new Error("you're offline");
   }
+  const UPLOAD_ERR = { 403: "you're no longer in this room", 404: 'the room has ended', 413: 'it is over 60 MB', 415: "it isn't an audio file", 507: 'the room has no space left for songs' };
   const put = (f, type, onProgress) => new Promise((res, rej) => {
     const x = new XMLHttpRequest(); // fetch has no upload progress
     x.open('PUT', `/api/rooms/${room}/tracks?t=${token}`);
     x.setRequestHeader('Content-Type', type);
+    x.timeout = 120_000;
     x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
-    x.onload = () => (x.status === 201 ? res(JSON.parse(x.responseText)) : rej(new Error(x.responseText || `error ${x.status}`)));
-    x.onerror = () => rej(new Error('network error'));
+    x.onload = () => {
+      let id = null;
+      try { id = JSON.parse(x.responseText).id; } catch { /* not JSON */ }
+      if (x.status === 201 && typeof id === 'string') res({ id });
+      else rej(new Error(UPLOAD_ERR[x.status] || 'the upload failed'));
+    };
+    x.onerror = () => rej(new Error('the connection dropped'));
+    x.ontimeout = () => rej(new Error('the upload took too long'));
+    x.onabort = () => rej(new Error('the upload was stopped'));
     x.send(f);
   });
+  sig.on('add-failed', ({ text }) => toast(`Couldn't add the song: ${text}`, { ms: 5000 }));
+  sig.on('toast', ({ text }) => toast(text));
   function probeDuration(f) {
     return new Promise((res) => {
       const a = new Audio(), url = URL.createObjectURL(f);
@@ -428,23 +490,24 @@ export function startPlayer(sig, { role, social }) {
       c.width = c.height = s;
       const k = Math.max(s / img.width, s / img.height);
       c.getContext('2d').drawImage(img, (s - img.width * k) / 2, (s - img.height * k) / 2, img.width * k, img.height * k);
-      return c.toDataURL('image/jpeg', 0.8);
+      const url = c.toDataURL('image/jpeg', 0.8);
+      return url.length < 60_000 ? url : c.toDataURL('image/jpeg', 0.5); // the server keeps covers up to 64 KB
     } catch { return ''; }
   }
 
   // Drag & drop files from the desktop.
   let dragDepth = 0;
   const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-  addEventListener('dragenter', (e) => { if (hasFiles(e)) { dragDepth++; show('dropZone'); } });
-  addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; show('dropZone', false); } });
-  addEventListener('dragover', (e) => hasFiles(e) && e.preventDefault());
+  addEventListener('dragenter', (e) => { if (hasFiles(e)) { dragDepth++; show('dropZone'); } }, L);
+  addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; show('dropZone', false); } }, L);
+  addEventListener('dragover', (e) => hasFiles(e) && e.preventDefault(), L);
   addEventListener('drop', (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
     dragDepth = 0;
     show('dropZone', false);
     upload([...e.dataTransfer.files]);
-  });
+  }, L);
 
   /* ---------- this device's volume (hidden where the browser ignores it, e.g. iOS) ---------- */
   const probe = new Audio();
@@ -473,11 +536,21 @@ export function startPlayer(sig, { role, social }) {
     else if (e.code === 'KeyN') control({ a: 'next' });
     else if (e.code === 'KeyP') control({ a: 'prev' });
     else if (e.code === 'KeyM') { muted = !muted; applyVol(); }
-  });
+  }, L);
 
   /** Stops this device's playback for good (room closed). */
-  function stop() { st = null; room = null; audio.pause(); preload.removeAttribute('src'); }
+  function stop() {
+    st = null;
+    room = null;
+    life.abort();
+    timers.forEach(clearInterval);
+    for (const a of [audio, preload]) { a.pause(); a.removeAttribute('src'); a.load(); }
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.metadata = null;
+      for (const k of ['play', 'pause', 'nexttrack', 'previoustrack', 'seekto', 'seekbackward', 'seekforward']) { try { navigator.mediaSession.setActionHandler(k, null); } catch { /* unsupported */ } }
+    }
+  }
 
-  const api = { welcome, stop, control, eq, me: () => me, current: () => st?.play.trackId ?? null, onSync: null };
+  const api = { welcome, stop, control, eq, me: () => me, token: () => token, current: () => st?.play.trackId ?? null, onSync: null };
   return api;
 }

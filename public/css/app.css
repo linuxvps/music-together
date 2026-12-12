@@ -67,6 +67,12 @@ input[type=range]:active::-webkit-slider-thumb{transform:scale(1.3)}
 .logo{width:120px;height:120px;border-radius:var(--r-sm);background:linear-gradient(135deg,#FF8A65,#8E2D3C);display:grid;place-items:center;color:#fff;box-shadow:0 16px 40px #0008}
 .logo svg.i{width:56px;height:56px}
 .intro form{display:flex;flex-direction:column;gap:16px}
+dialog.confirm{border:0;border-radius:var(--r-md);background:var(--elevated);color:inherit;padding:20px;max-width:min(360px,calc(100vw - 32px))}
+dialog.confirm::backdrop{background:#000a}
+dialog.confirm h2{margin:0 0 8px;font-size:18px}
+dialog.confirm .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+#lockBtn[aria-pressed="true"]{color:var(--accent)}
+.recent h2{font-size:18px;margin:0 0 4px}
 .steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:14px}
 .steps li{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:15px}
 .steps .dotn{width:32px;height:32px;border-radius:50%;background:var(--elevated);color:#fff;display:grid;place-items:center;flex:none;font-weight:700}
@@ -266,7 +272,7 @@ body:has(.sheet.open) .toast{top:auto;bottom:calc(16px + env(safe-area-inset-bot
 .compact{min-height:40px;padding:0 14px}
 .mt{margin-top:10px}.mb{margin-bottom:12px}
 .room.listener .host-only,.room.host .listener-only{display:none!important}
-body:not(.host) .host-only.sheet{display:none}
+body:not(.host) .host-only{display:none!important}
 label.btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .toast:not(.show){visibility:hidden}
 .chatlog,.qlist{overscroll-behavior:contain}

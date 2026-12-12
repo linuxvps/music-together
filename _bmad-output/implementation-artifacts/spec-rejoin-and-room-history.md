@@ -2,7 +2,11 @@
 title: 'Seamless rejoin after being offline + recent rooms history'
 type: 'feature'
 created: '2026-12-12'
-status: 'ready-for-dev'
+baseline_revision: '423b7d12d610b05a7289bd6c8d1244caba1150c8'
+status: 'built'
+review: quick
+review_source: pinned
+lenses_ran: ['quick']
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -84,3 +88,13 @@ deferred: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+Review 2026-12-12 (quick, after the interrupted run was resumed):
+- `[medium]` `[patch]` `#join`: a token whose seat was dropped after the grace skips MAX_LISTENERS, so the room can hold 11. Confirmed at rooms.js:155-159 and 87.
+- `[medium]` `[patch]` host.js `closed` keeps roomId, so `seen()` on pagehide saves the closed room back into Recent rooms. Confirmed at host.js:45-55.
+- `[low]` `[patch]` The removed-panel text says "can't rejoin", which contradicts the spec and the kick dialog.
+- `[false]` The host's entry recreates a room that is gone: this is deliberate, so the link survives a restart (rooms.js:128 comment).
+- `[low]` `[defer]` A direct rejoin on load calls keepAwake.enable() outside a user gesture.
+- `[low]` `[reject]` Expired entries are filtered on read and not rewritten. They are invisible and pruned on the next save.
+- `[low]` `[reject]` Removed markers count toward the 10-entry cap. This is rare, and the fix adds branches.
+- `[false]` Out-of-scope features in the diff: they belong to the synced-playback review fixes and remove-member, which are reviewed under their own specs.
