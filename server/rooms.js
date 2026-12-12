@@ -9,6 +9,7 @@ const CACHED_KINDS = new Set(['track', 'pos', 'queue']);
 const RATE = { burst: 5, perSec: 5 }; // token bucket: one for chat/react, one for control
 const CONTROLS = new Set(['toggle', 'next', 'prev', 'play', 'seek']);
 
+const ROOM_ID = new RegExp(`^[${ALPHABET}]{6}$`);
 const newRoomId = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
 const cleanName = (n) => String(n ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 24) || 'Guest';
 
@@ -67,9 +68,12 @@ export class RoomHub {
       if (room.host) room.host.room = null;
       this.clearTimer(room.awayTimer);
     } else {
-      let id;
-      do id = newRoomId(); while (this.rooms.has(id));
-      room = { id, hostKey: randomBytes(16).toString('hex'), host: null, hostName: '', listeners: new Map(), snapshot: {} };
+      // Rooms live in memory: after a server restart the host recreates its room under the same id, so the invite link keeps working.
+      const reuse = typeof roomId === 'string' && ROOM_ID.test(roomId);
+      let id = reuse ? roomId : null;
+      while (!id || (!reuse && this.rooms.has(id))) id = newRoomId();
+      const key = typeof hostKey === 'string' && /^[0-9a-f]{32}$/.test(hostKey) ? hostKey : randomBytes(16).toString('hex');
+      room = { id, hostKey: key, host: null, hostName: '', listeners: new Map(), snapshot: {} };
       this.rooms.set(id, room);
     }
     room.host = client;

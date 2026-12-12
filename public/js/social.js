@@ -8,6 +8,14 @@ export function setupSocial(sig, myId) {
   const setUnread = (n) => {
     unread = n;
     document.querySelectorAll('[data-unread]').forEach((b) => { b.textContent = n; show(b, n > 0); });
+    $('chatTopBtn').setAttribute('aria-label', n ? `Chat, ${n} unread` : 'Chat');
+  };
+  // Messages count as read once the Chat card is at least half on screen.
+  let cardSeen = false;
+  new IntersectionObserver(([e]) => { cardSeen = e.isIntersecting; if (cardSeen) setUnread(0); }, { threshold: 0.5 }).observe($('chatCard'));
+  $('chatTopBtn').onclick = () => {
+    $('chatCard').scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    $('chatCard').focus({ preventScroll: true });
   };
   sheetHooks.chatSheet = (open) => { if (open) { setUnread(0); scrollDown(); } };
   const scrollDown = () => { const b = $('chatBody'); b.scrollTop = b.scrollHeight; };
@@ -44,10 +52,8 @@ export function setupSocial(sig, myId) {
     }
     li.append(document.createTextNode(m.text));
     add(li, m.from);
-    if (!mine) {
-      $('peekText').textContent = `${m.name}: ${m.text}`;
-      if (!isSheetOpen('chatSheet')) setUnread(unread + 1);
-    }
+    peek(m.name, m.text, mine);
+    if (!mine && !isSheetOpen('chatSheet') && !cardSeen) setUnread(unread + 1);
   });
 
   sig.on('react', (m) => {
@@ -60,11 +66,25 @@ export function setupSocial(sig, myId) {
     setTimeout(() => f.remove(), 2700);
   });
 
-  $('chatForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const text = $('chatInput').value.trim();
-    if (text && sig.send({ t: 'chat', text })) $('chatInput').value = '';
-  });
+  /** The Chat card shows the latest 2 messages. */
+  function peek(name, text, mine) {
+    const li = document.createElement('li');
+    li.dir = 'auto';
+    const b = document.createElement('b');
+    b.textContent = mine ? 'You' : name;
+    li.append(b, document.createTextNode(` ${text}`));
+    $('chatPeek').append(li);
+    while ($('chatPeek').children.length > 2) $('chatPeek').firstChild.remove();
+    show('chatPeekEmpty', false);
+  }
+
+  for (const [form, input] of [['chatForm', 'chatInput'], ['cardChatForm', 'cardChatInput']]) {
+    $(form).addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = $(input).value.trim();
+      if (text && sig.send({ t: 'chat', text })) $(input).value = '';
+    });
+  }
 
   document.querySelector('.reactions').addEventListener('click', (e) => {
     const emoji = e.target.closest('button')?.dataset.emoji;

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="theme-color" content="#0B0D12">
+<meta name="theme-color" content="#121212">
 <meta name="description" content="Play songs from your phone — the person you love hears them at the same moment.">
 <title>Ba Ham</title>
 <link rel="manifest" href="/manifest.webmanifest">
@@ -87,19 +87,20 @@
 <!-- ============ ROOM ============ -->
 <div id="room" class="room hide">
   <header class="topbar">
-    <div class="status-wrap">
-      <button id="statusPill" class="pill status" type="button" aria-haspopup="dialog" data-sheet="peopleSheet" aria-controls="peopleSheet" aria-expanded="false">
-        <span id="statusDot" class="dot" aria-hidden="true"></span>
-        <span id="statusText" class="txt" role="status">Connecting…</span>
-      </button>
-    </div>
     <button id="settingsBtn" class="icon host-only" type="button" aria-label="Playback settings" aria-haspopup="dialog" aria-controls="settingsSheet"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg></button>
-    <button id="inviteBtn" class="invite-btn host-only" type="button" aria-haspopup="dialog" aria-controls="inviteSheet"><svg class="i sm" aria-hidden="true"><use href="#i-link"/></svg>Invite</button>
+    <button id="statusPill" class="status" type="button" aria-haspopup="dialog" data-sheet="peopleSheet" aria-controls="peopleSheet" aria-expanded="false">
+      <span class="cap" aria-hidden="true">Listening together</span>
+      <span class="st"><span id="statusDot" class="dot" aria-hidden="true"></span><span id="statusText" class="txt" role="status">Connecting…</span></span>
+    </button>
+    <div class="top-actions">
+      <button id="chatTopBtn" class="icon" type="button" aria-label="Chat"><svg class="i" aria-hidden="true"><use href="#i-chat"/></svg><span class="badge hide" data-unread></span></button>
+      <button id="inviteBtn" class="icon host-only" type="button" aria-label="Invite" aria-haspopup="dialog" aria-controls="inviteSheet"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg></button>
+    </div>
   </header>
 
   <div class="grid">
     <!-- queue (shared: everyone can pick, skip and add songs) -->
-    <section id="queueSheet" class="sheet panelize" role="dialog" aria-labelledby="queueTitle">
+    <section id="queueSheet" class="sheet" role="dialog" aria-labelledby="queueTitle">
       <div class="grab" aria-hidden="true"></div>
       <header>
         <h2 id="queueTitle">Queue <span id="qCount" class="muted small num"></span></h2>
@@ -110,6 +111,7 @@
         <button class="icon close" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
       </header>
       <div class="body">
+        <p class="ios-hint muted small mb hide">On iPhone: pick songs saved in the Files app (e.g. from Telegram → Save to Files). Apple Music songs can't be shared.</p>
         <div id="qTools" class="qtools host-only hide">
           <input id="qSearch" class="input" type="search" placeholder="Search the queue…" aria-label="Search the queue" dir="auto">
           <button id="qClear" class="icon" type="button" aria-label="Clear the whole queue"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>
@@ -133,7 +135,9 @@
       </div>
 
       <div id="np">
-        <div class="cover"><svg class="i xl" aria-hidden="true"><use href="#i-music"/></svg><img id="cover" alt=""></div>
+        <div class="np-main">
+        <div class="art-box"><div class="cover"><svg class="i xl" aria-hidden="true"><use href="#i-music"/></svg><img id="cover" alt=""></div></div>
+        <div class="np-side">
         <div class="np-meta">
           <div id="title" class="np-title" dir="auto">—</div>
           <div id="artist" class="np-artist" dir="auto"></div>
@@ -152,6 +156,8 @@
           <button id="nextBtn" class="icon" type="button" aria-label="Next song"><svg class="i lg" aria-hidden="true"><use href="#i-next"/></svg></button>
           <button id="repeatBtn" class="icon small-btn" type="button" aria-label="Repeat: off" aria-pressed="false"><svg class="i" aria-hidden="true"><use id="repeatIcon" href="#i-repeat"/></svg></button>
         </div>
+        </div>
+        </div>
 
         <div id="listenState" class="listen-state listener-only" aria-live="polite"></div>
         <div id="lVolRow" class="vol listener-only">
@@ -169,8 +175,38 @@
       </div>
     </main>
 
+    <!-- cards under the player: previews of the queue, chat and people; "see all" opens the sheet -->
+    <div id="cards" class="cards">
+      <section class="card" aria-labelledby="upTitle">
+        <header><h2 id="upTitle">Up next <span id="upCount" class="muted small num"></span></h2>
+          <button class="link" type="button" data-sheet="queueSheet" aria-controls="queueSheet" aria-expanded="false">See queue</button></header>
+        <ol id="upList" class="qlist" aria-label="Next songs"></ol>
+        <div id="upEmpty" class="card-empty">
+          <p class="muted">Nothing up next.</p>
+          <button class="primary compact" type="button" data-pick><svg class="i sm" aria-hidden="true"><use href="#i-plus"/></svg>Add songs</button>
+          <p class="ios-hint muted small hide">On iPhone: pick songs saved in the Files app (e.g. from Telegram → Save to Files). Apple Music songs can't be shared.</p>
+        </div>
+      </section>
+      <section id="chatCard" class="card" aria-labelledby="chatCardTitle" tabindex="-1">
+        <header><h2 id="chatCardTitle">Chat <span class="badge hide" data-unread></span></h2>
+          <button class="link" type="button" data-sheet="chatSheet" aria-controls="chatSheet" aria-expanded="false">Open</button></header>
+        <p id="chatPeekEmpty" class="muted small">No messages yet. Say hi…</p>
+        <ul id="chatPeek" class="chatpeek"></ul>
+        <form id="cardChatForm" class="composer">
+          <input id="cardChatInput" class="input" maxlength="500" autocomplete="off" placeholder="Say something…" aria-label="Message" enterkeyhint="send" dir="auto">
+          <button class="send" type="submit" aria-label="Send"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></button>
+        </form>
+      </section>
+      <section class="card" aria-labelledby="pplCardTitle">
+        <header><h2 id="pplCardTitle">People</h2>
+          <button class="link" type="button" data-sheet="peopleSheet" aria-controls="peopleSheet" aria-expanded="false">See all</button></header>
+        <ul id="peopleCard" class="qlist"></ul>
+        <button class="primary compact host-only" type="button" data-invite><svg class="i sm" aria-hidden="true"><use href="#i-link"/></svg>Invite</button>
+      </section>
+    </div>
+
     <!-- chat -->
-    <section id="chatSheet" class="sheet panelize" role="dialog" aria-labelledby="chatTitle">
+    <section id="chatSheet" class="sheet" role="dialog" aria-labelledby="chatTitle">
       <div class="grab" aria-hidden="true"></div>
       <header>
         <h2 id="chatTitle">Chat</h2>
@@ -187,17 +223,6 @@
     </section>
   </div>
 
-  <nav class="bottombar" aria-label="Sections">
-    <button class="tab panel-tab" type="button" data-sheet="queueSheet" aria-controls="queueSheet" aria-expanded="false">
-      <svg class="i" aria-hidden="true"><use href="#i-queue"/></svg>Queue
-    </button>
-    <button class="tab panel-tab host-only" type="button" data-sheet="chatSheet" aria-controls="chatSheet" aria-expanded="false">
-      <svg class="i" aria-hidden="true"><use href="#i-chat"/></svg>Chat<span class="badge hide" data-unread></span>
-    </button>
-    <button id="peek" class="btn peek listener-only" type="button" data-sheet="chatSheet" aria-controls="chatSheet" aria-expanded="false">
-      <svg class="i sm" aria-hidden="true"><use href="#i-chat"/></svg><span id="peekText" class="txt" dir="auto">Say something…</span><span class="badge hide" data-unread></span>
-    </button>
-  </nav>
 </div>
 
 <!-- settings (host) -->

@@ -6,8 +6,8 @@
   "display": "standalone",
   "dir": "ltr",
   "lang": "en",
-  "background_color": "#0B0D12",
-  "theme_color": "#0B0D12",
+  "background_color": "#121212",
+  "theme_color": "#121212",
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]

@@ -1,4 +1,4 @@
-import { $, show, toast, setStatus, fmtTime, iso, store, setAmbient, paintRange, queueRow, setRowState, queueCount } from './ui.js';
+import { $, show, toast, setStatus, fmtTime, iso, store, coverFor, paintRange, queueRow, setRowState, queueCount, renderUpNext, mirrorPeople } from './ui.js';
 import { Signal } from './ws.js';
 import { iceConfig, tuneSdp, serial, reportState } from './rtc.js';
 import { startVisualizer } from './visualizer.js';
@@ -6,6 +6,7 @@ import { setupSocial } from './social.js';
 import { sendFile, isAudio, MAX_FILE } from './files.js';
 
 const MAX_RESTARTS = 3;
+const REJOIN_MS = 120_000;
 
 /** Must be called from a user gesture (the join button) so audio can start. */
 export async function startListener(roomId, name, hostHint = '') {
@@ -27,6 +28,7 @@ export async function startListener(roomId, name, hostHint = '') {
   let pc = null, run = serial(), myId = null, restarts = 0, hostOnline = false, hasTrack = false, audioOk = false, dead = false;
   let pos = { pos: 0, dur: 0, playing: false, at: performance.now() };
   let filesDc = null; // opened by the host; carries the songs we share
+  let joinedOnce = false, rejoinUntil = 0, rejoinTimer = null; // a server restart can make us rejoin before the host recreated the room
 
   /* ---------- stage: one full panel per waiting/failure state ---------- */
   function stage(kind) {
@@ -122,6 +124,9 @@ export async function startListener(roomId, name, hostHint = '') {
   $('tapToStart').onclick = () => { play(); show('tapToStart', false); };
 
   sig.on('joined', (m) => {
+    joinedOnce = true;
+    rejoinUntil = 0;
+    clearTimeout(rejoinTimer);
     myId = m.peerId;
     hostName = m.host;
     hostOnline = m.hostOnline;
@@ -138,6 +143,15 @@ export async function startListener(roomId, name, hostHint = '') {
   sig.on('error', (m) => {
     const kind = { 'no-room': 'noRoom', full: 'full' }[m.code];
     if (!kind) return;
+    // Rejoining after a drop: the host may not have recreated the room yet. Retry every 3 s for 2 minutes.
+    if (kind === 'noRoom' && joinedOnce && (rejoinUntil ||= Date.now() + REJOIN_MS) > Date.now()) {
+      hostOnline = false;
+      status();
+      stage('away');
+      clearTimeout(rejoinTimer);
+      rejoinTimer = setTimeout(() => sig.send({ t: 'join', room: roomId, name }), 3000);
+      return;
+    }
     dead = true;
     setStatus(kind === 'full' ? 'Room is full' : 'Room is closed', 'bad');
     stage(kind);
@@ -178,6 +192,7 @@ export async function startListener(roomId, name, hostHint = '') {
   function renderPeople(n) {
     const li = (txt) => Object.assign(document.createElement('li'), { textContent: txt });
     $('peopleList').replaceChildren(li(`Host: ${hostName}`), li(n === 1 ? 'Only you are listening' : `${n} people listening`));
+    mirrorPeople();
   }
 
   /* ---------- now playing ---------- */
@@ -185,8 +200,7 @@ export async function startListener(roomId, name, hostHint = '') {
     hasTrack = !!t?.title;
     $('title').textContent = t.title || '—';
     $('artist').textContent = [t.artist, t.album].filter(Boolean).join(' · ');
-    $('cover').src = t.cover || '';
-    setAmbient(t.cover);
+    coverFor(hasTrack ? { title: t.title, artist: t.artist, src: t.cover } : null);
     document.title = `${t.title} · Ba Ham`;
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album,
@@ -232,7 +246,7 @@ export async function startListener(roomId, name, hostHint = '') {
     pos = { ...pos, pos: seekTo(), at: performance.now() };
     control({ a: 'seek', t: pos.pos });
   });
-  $('queue').addEventListener('click', (e) => {
+  for (const list of ['queue', 'upList']) $(list).addEventListener('click', (e) => {
     const id = e.target.closest('li')?.dataset.id;
     if (id) control({ a: 'play', id });
   });
@@ -241,6 +255,7 @@ export async function startListener(roomId, name, hostHint = '') {
     if (!Array.isArray(q?.items)) return;
     $('queue').replaceChildren(...q.items.map((t) => { const li = queueRow(t); setRowState(li, t.state); return li; }));
     $('qCount').textContent = queueCount(q.items.map((t) => t.state));
+    renderUpNext(q.items);
     show('qEmpty', !q.items.length);
     for (const [id, on] of [['shuffleBtn', !!q.shuffle], ['repeatBtn', q.repeat === 'all' || q.repeat === 'one']]) {
       $(id).classList.toggle('on', on);
@@ -253,6 +268,7 @@ export async function startListener(roomId, name, hostHint = '') {
   let sending = Promise.resolve();
   $('fileInput').onchange = (e) => { sendSongs([...e.target.files]); e.target.value = ''; };
   function sendSongs(files) {
+    if (!files.some(isAudio)) return toast('No audio files selected');
     for (const f of files) {
       if (!isAudio(f)) { toast(`${iso(f.name)} isn't an audio file`); continue; }
       if (f.size > MAX_FILE) { toast(`${iso(f.name)} is too big. The limit is 60 MB.`); continue; }

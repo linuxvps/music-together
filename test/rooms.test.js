@@ -193,3 +193,28 @@ test('queue is cached for late joiners', () => {
   s.hub.handle(late, { t: 'join', room: id, name: 'late' });
   assert.equal(late.last('joined').snapshot.queue.items[0].state, 'played');
 });
+
+test('after a server restart the host recreates its room under the same id and key', () => {
+  const { id, hostKey } = room(setup());
+  const s = setup(); // a fresh hub: the old room is forgotten
+  const host = s.client();
+  s.hub.handle(host, { t: 'create', name: 'Nima', room: id, hostKey });
+  assert.equal(host.last('created').room, id);
+  assert.equal(host.last('created').hostKey, hostKey);
+  const a = s.client();
+  s.hub.handle(a, { t: 'join', room: id, name: 'a' });
+  assert.ok(a.last('joined'));
+});
+
+test('a recreated room with a malformed hostKey or room id gets fresh values', () => {
+  const s = setup();
+  const h1 = s.client();
+  s.hub.handle(h1, { t: 'create', name: 'Nima', room: 'abcdef', hostKey: 'not-a-key' });
+  assert.equal(h1.last('created').room, 'abcdef');
+  assert.match(h1.last('created').hostKey, /^[0-9a-f]{32}$/);
+  assert.notEqual(h1.last('created').hostKey, 'not-a-key');
+  const h2 = s.client();
+  s.hub.handle(h2, { t: 'create', name: 'Nima', room: 'ABC!!!', hostKey: 'x' });
+  assert.match(h2.last('created').room, /^[a-z2-9]{6}$/);
+  assert.notEqual(h2.last('created').room, 'ABC!!!');
+});

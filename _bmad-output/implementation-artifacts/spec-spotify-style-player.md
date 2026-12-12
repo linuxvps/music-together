@@ -2,9 +2,10 @@
 title: 'Spotify-style player: vivid cover-driven look, cards under the player, robust layout on real phones'
 type: 'feature'
 created: '2026-12-12'
-status: 'ready-for-dev'
+baseline_revision: 'dac73aeee52c123c3b4c97b55358a548a506afca'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/spec-ux-v2-mobile-english.md'
   - '{project-root}/_bmad-output/implementation-artifacts/spec-shared-queue-co-dj.md'
@@ -133,3 +134,63 @@ The page gradient is `linear-gradient(180deg, rgb(var(--amb)) 0, #121212 60svh)`
 ## Spec Change Log
 
 ## Review Triage Log
+
+### 2026-12-12 — Review pass
+- verdicts: 33 findings — high 2, medium 9, low 17, false 3, maybe-false 0 (+ intent observations)
+- findings:
+  - `[high]` `[patch]` (blind, edge×2) Art and page-tint contrast was judged by HSL L, so yellow and green hues reached about 1.2–2:1 against white, and grey became red. Fixed with a WCAG-luminance clamp to ≥4.5:1, neutral greys, and a test over all hues.
+  - `[high]` `[patch]` (owner, real device) A server restart (deploy) dropped the room and the invite link died mid-session. Fixed: the host reclaims the same id, the listener retries on rejoin, and an e2e restart test was added.
+  - `[medium]` `[patch]` (blind, edge) The previous cover and tint stayed up while the new one loaded. Fixed: generated art is shown first, then swapped.
+  - `[medium]` `[patch]` (blind) The listener lost a visible sign of new chat when the bottom bar was removed. Fixed: a top-bar chat button with a badge, cleared when the card is visible.
+  - `[medium]` `[patch]` (blind) The cover size depended on a 290px constant and span-7. Fixed: container-query flex layout, plus vh fallbacks.
+  - `[medium]` `[patch]` (blind, edge) The 125% audit was a no-op. Fixed: replaced with an equivalent 288×512 viewport (CSS zoom also scales vh).
+  - `[medium]` `[patch]` (vgap) Embedded-cover path untested. Fixed: ID3 APIC e2e plus a corrupt-image fallback test.
+  - `[medium]` `[patch]` (vgap) Up next tap untested. Fixed: e2e for host and listener.
+  - `[medium]` `[patch]` (vgap) Listener Up next not asserted. Fixed: e2e.
+  - `[medium]` `[patch]` (edge, claim) The dropped phone-playing and listener queue checks are restored.
+  - `[medium]` `[patch]` (owner, real device) iPhone users can't pick Apple Music songs. Fixed: an iOS-only Files-app hint and an empty-pick toast.
+  - `[low]` `[patch]` (vgap) People card content untested. Fixed: e2e.
+  - `[low]` `[patch]` (vgap) The data-pick button only had a visibility check. Fixed: filechooser e2e.
+  - `[low]` `[patch]` (blind, edge) The canvas letter could draw before the font loaded. Fixed: redraw after fonts.load.
+  - `[low]` `[patch]` (blind, edge) The first letter broke on multi-code-point characters. Fixed: Intl.Segmenter.
+  - `[low]` `[patch]` (blind) The chatPeek ul was a non-focusable click target. Fixed: data-sheet removed.
+  - `[low]` `[patch]` (edge) Unread kept counting while the card was visible. Fixed: IntersectionObserver clears it.
+  - `[low]` `[patch]` (edge) The People card had no row cap. Fixed: 3 rows plus "+N more".
+  - `[low]` `[patch]` (edge) Up next rows had no aria-current. Fixed: setRowState.
+  - `[low]` `[patch]` (blind) Up next header repeated the full count. Fixed: now only "M up next".
+  - `[low]` `[patch]` (blind) Idle tint was brown. Fixed: neutral 40 40 48.
+  - `[low]` `[patch]` (edge) No svh fallback for old iOS. Fixed: vh fallbacks.
+  - `[low]` `[patch]` (owner) Rooms of up to 10 load the host's upload heavily. Fixed: adaptive maxBitrate (256/160/96k) and a 5-listener e2e with real audio.
+  - `[false]` `[reject]` (blind) The People card Invite button had no handler. It is handled by the delegated `[data-invite]` listener at host.js:234.
+  - `[false]` `[reject]` (blind) mirrorPeople clones lose listeners or duplicate ids. People rows have neither ids nor listeners.
+  - `[false]` `[reject]` (vgap-other) Reactions are unreachable on phones. They are in the first screen or reachable by scroll, and layoutAudit checks overflow.
+  - `[low]` `[reject]` (blind) Two chat composers don't share a draft. This is minor, and the card composer sends directly.
+  - `[low]` `[reject]` (blind) The page background has no transition between tracks. Cosmetic only.
+  - `[low]` `[reject]` (vgap) Chat card trim to 2 and empty state untested. Small, and the behaviour is visible in screenshots.
+  - `[low]` `[defer]` (blind, intent) The desktop side panels became sheets. The owner's complaint was about phones; revisit on request.
+  - `[low]` `[defer]` (edge, code note) With shuffle on, Up next shows queue order. Already marked with `ponytail:`. Needs the host to broadcast its play order.
+  - `[low]` `[defer]` (intent) The owner's exact "layout broken" symptom wasn't reproduced, because no screenshot is available. A multi-viewport audit covers it as a proxy.
+
+## Auto Run Result
+
+- **Summary:** a Spotify-pattern player.
+  - Cover-driven vivid gradient, with contrast clamped by WCAG luminance.
+  - Deterministic generated art when a file has no cover.
+  - Big cover, left-aligned meta, white play button.
+  - Up next, Chat and People cards under the player, and a top-bar chat badge.
+  - The bottom bar is removed, and the layout comes from a robust container query.
+  - Rooms survive a server restart: same id, and the listener auto-retries.
+  - iOS Files-app hint.
+  - Adaptive bitrate for rooms of up to 10 people.
+- **Files:**
+  - `public/index.html`, `public/css/app.css`
+  - `public/js/ui.js`, `format.js`, `host.js`, `listener.js`, `social.js`
+  - `public/sw.js` (v5), `public/manifest.webmanifest`
+  - `server/rooms.js`
+  - Tests: `test/format.test.js`, `test/rooms.test.js`, `test/e2e/ui.e2e.mjs`
+- **Review:** 33 findings. 23 patched (2 high, 9 medium, 12 low), 3 deferred, 7 rejected.
+- **Follow-up review recommended:** true, because two highs were patched. The named unverified risk is real iPhone Safari: container queries need Safari 16+, file picking and data channels are untested there, and so is the restart rejoin on a real network.
+- **Verification:**
+  - `npm test`: 36/36 pass.
+  - `npm run e2e`: 68/68 PASS, exit 0. This covers the layout audit at 5 viewports × 2 roles, the embedded and corrupt cover cases, a server restart with rejoin, and 5 listeners with real audio and a 96k cap.
+  - No Persian in the UI.

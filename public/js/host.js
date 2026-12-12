@@ -1,4 +1,4 @@
-import { $, show, toast, setStatus, fmtTime, iso, store, session, openSheetById, setAmbient, paintRange, svg, queueRow, setRowState, queueCount } from './ui.js';
+import { $, show, toast, setStatus, fmtTime, iso, store, session, openSheetById, coverFor, paintRange, svg, queueRow, setRowState, queueCount, renderUpNext, mirrorPeople } from './ui.js';
 import { Signal } from './ws.js';
 import { iceConfig, tuneSdp, serial, reportState } from './rtc.js';
 import { readTags } from './id3.js';
@@ -176,6 +176,7 @@ export async function startHost(name) {
     pc.onicecandidate = (e) => e.candidate && sig.send({ t: 'signal', to: peerId, data: { cand: e.candidate.toJSON() } });
     pc.onconnectionstatechange = () => {
       renderPeople();
+      applyBitrate();
       if (pc.connectionState === 'connected') p.tries = 0;
       if (pc.connectionState === 'failed' && peers.get(peerId) === p) {
         if (p.tries < MAX_PEER_RETRIES) setTimeout(() => peers.get(peerId) === p && addPeer(peerId, peerName, p.tries + 1), 1500);
@@ -195,6 +196,24 @@ export async function startHost(name) {
     p.pc?.close();
     peers.delete(peerId);
     if (rerender) renderPeople();
+    applyBitrate();
+  }
+
+  /** Every listener is a separate upload from this phone: lower each one's bitrate as the room grows (the SDP fmtp stays the ceiling). */
+  const bitrateFor = (n) => (n <= 2 ? 256000 : n <= 4 ? 160000 : 96000);
+  function applyBitrate() {
+    const pcs = [...peers.values()].map((p) => p.pc).filter(Boolean);
+    const max = bitrateFor(pcs.filter((pc) => pc.connectionState === 'connected').length);
+    for (const pc of pcs) for (const sender of pc.getSenders()) {
+      if (sender.track?.kind !== 'audio') continue;
+      try {
+        const prm = sender.getParameters();
+        // No encodings before negotiation: this runs again when the connection reaches 'connected'.
+        if (!prm.encodings?.length || prm.encodings[0].maxBitrate === max) continue;
+        prm.encodings[0].maxBitrate = max;
+        sender.setParameters(prm).catch(() => {});
+      } catch { /* not supported */ }
+    }
   }
 
   /** Status pill (opens the invite sheet while alone) + people sheet. */
@@ -218,6 +237,7 @@ export async function startHost(name) {
       li.querySelector('.qt').textContent = p.name;
       return li;
     }) : [Object.assign(document.createElement('li'), { className: 'muted', textContent: 'Nobody here yet. Send the invite link.' })]));
+    mirrorPeople();
   }
 
   /* ---------- invite ---------- */
@@ -461,8 +481,7 @@ export async function startHost(name) {
     showEmpty(!hasTracks && !t);
     $('title').textContent = t ? t.title : 'Pick a song from the queue';
     $('artist').textContent = t ? [t.artist, t.album].filter(Boolean).join(' · ') : '';
-    $('cover').src = t?.coverUrl || '';
-    setAmbient(t?.coverUrl);
+    coverFor(t && { title: t.title, artist: t.artist, src: t.coverUrl });
     document.title = t ? `${t.title} · Ba Ham` : 'Ba Ham';
     if (!t) { $('tCur').textContent = $('tDur').textContent = fmtTime(0); $('seek').value = 0; paintRange($('seek')); }
     setPlayingUi(!audio.paused && !!t);
@@ -604,6 +623,7 @@ export async function startHost(name) {
   function markCurrent() {
     for (const li of $('queue').children) setRowState(li, stateOf(li.dataset.id));
     $('qCount').textContent = queueCount(tracks.map((t) => stateOf(t.id)));
+    renderUpNext(tracks.map((t) => ({ ...t, state: stateOf(t.id) })));
     broadcastQueue();
   }
 
@@ -627,7 +647,7 @@ export async function startHost(name) {
     renderPeople();
   }
 
-  $('queue').addEventListener('click', (e) => {
+  for (const list of ['queue', 'upList']) $(list).addEventListener('click', (e) => {
     const li = e.target.closest('li');
     if (!li || e.target.closest('.handle')) return;
     if (e.target.closest('.rm')) return removeTrack(li.dataset.id);
