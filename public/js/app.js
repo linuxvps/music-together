@@ -15,7 +15,7 @@ const savedHost = session.get('baham.host');
 if (/^[a-z0-9]{6}$/.test(roomCode)) {
   show('landing', false);
   show('join');
-  if (hostHint) $('joinTitle').textContent = `${iso(hostHint)} دعوتت کرده 💌`;
+  if (hostHint) $('joinTitle').textContent = `${iso(hostHint)} invited you`;
   $('listenerName').value = store.get('baham.name', '');
   $('joinForm').addEventListener('submit', (e) => {
     e.preventDefault();

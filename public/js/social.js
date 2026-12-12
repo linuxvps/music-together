@@ -1,4 +1,4 @@
-import { $, show, faNum, isSheetOpen, sheetHooks } from './ui.js';
+import { $, show, isSheetOpen, sheetHooks } from './ui.js';
 
 /** Chat + reactions, shared by host and listener. */
 export function setupSocial(sig, myId) {
@@ -7,7 +7,7 @@ export function setupSocial(sig, myId) {
 
   const setUnread = (n) => {
     unread = n;
-    document.querySelectorAll('[data-unread]').forEach((b) => { b.textContent = faNum(n); show(b, n > 0); });
+    document.querySelectorAll('[data-unread]').forEach((b) => { b.textContent = n; show(b, n > 0); });
   };
   sheetHooks.chatSheet = (open) => { if (open) { setUnread(0); scrollDown(); } };
   const scrollDown = () => { const b = $('chatBody'); b.scrollTop = b.scrollHeight; };

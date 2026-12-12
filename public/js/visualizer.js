@@ -3,17 +3,15 @@ export function startVisualizer(canvas, analyser) {
   const g = canvas.getContext('2d');
   const data = new Uint8Array(analyser.frequencyBinCount);
   const bars = 48;
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#FF8A65';
 
   function frame() {
     requestAnimationFrame(frame);
-    if (document.hidden) return;
+    if (document.hidden || canvas.clientWidth === 0) return; // hidden tab or #viz display:none
     const w = (canvas.width = canvas.clientWidth * devicePixelRatio);
     const h = (canvas.height = canvas.clientHeight * devicePixelRatio);
     analyser.getByteFrequencyData(data);
-    const grad = g.createLinearGradient(0, h, w, 0);
-    grad.addColorStop(0, '#e0568b');
-    grad.addColorStop(1, '#9b5de5');
-    g.fillStyle = grad;
+    g.fillStyle = accent;
     const step = Math.floor((data.length * 0.7) / bars);
     const bw = w / bars;
     for (let i = 0; i < bars; i++) {

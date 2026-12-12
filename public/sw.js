@@ -1,7 +1,7 @@
 // App-shell cache: the UI opens offline; rooms of course need the network.
-const CACHE = 'baham-v2';
+const CACHE = 'baham-v3';
 const SHELL = ['/', '/index.html', '/css/app.css', '/manifest.webmanifest', '/icon.svg',
-  '/js/app.js', '/js/ui.js', '/js/ws.js', '/js/rtc.js', '/js/id3.js', '/js/store.js',
+  '/js/app.js', '/js/ui.js', '/js/format.js', '/js/ws.js', '/js/rtc.js', '/js/id3.js', '/js/store.js',
   '/js/visualizer.js', '/js/social.js', '/js/host.js', '/js/listener.js', '/fonts/Vazirmatn.woff2'];
 
 self.addEventListener('install', (e) => {

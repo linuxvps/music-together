@@ -7,7 +7,8 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node server/index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "e2e": "node test/e2e/ui.e2e.mjs"
   },
   "dependencies": {
     "ws": "^8.18.0"

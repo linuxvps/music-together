@@ -2,10 +2,10 @@
 title: 'UX v2: English LTR, phone-first player that fits one screen, calmer palette, guided journey'
 type: 'feature'
 created: '2026-12-12'
-status: 'in-progress'
+status: 'done'
 baseline_revision: 'cbf6eeae33cb03f2f5d1d6ff63e4a5013ebc07e5'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/planning-artifacts/ux-design.md'
 warnings: ['oversized']
@@ -115,3 +115,54 @@ The one-screen fit is the core fix: `.stage` must shrink, not the page grow. Siz
 ## Spec Change Log
 
 ## Review Triage Log
+
+### 2026-12-12 — Review pass
+- verdicts: 27 findings — high 0, medium 4, low 14, false 6, maybe-false 0 (+3 intent-alignment observations)
+- findings:
+  - `[low]` `[patch]` (blind) Join subline reuses host pitch, wrong for invitee — new invitee line.
+  - `[false]` `[reject]` (blind) faNum still imported in listener/app — grep shows no `faNum` in public/js; e2e had no page errors.
+  - `[false]` `[reject]` (blind) Leftover --accent-2 / .flip users — grep finds none.
+  - `[false]` `[reject]` (blind) --glow is dead — still used by `.play` (app.css:109).
+  - `[low]` `[reject]` (blind) Hardcoded "me" chat bubble colour — cosmetic, no named harm.
+  - `[low]` `[patch]` (blind) "Invite" CTA inside role=status; pill name doesn't say what it opens — aria-label per target, short live text.
+  - `[false]` `[reject]` (blind) Pill may have a second onclick opening the wrong sheet — only the `[data-sheet]` delegate handles it (grep statusPill).
+  - `[low]` `[patch]` (blind) Auto-opened invite ignores existing peers — gated on `!m.peers.length`.
+  - `[medium]` `[patch]` (blind) Alone pill text truncated so "Invite" is cut off on 360px (visible in after-3 screenshot) — shorter text.
+  - `[false]` `[reject]` (blind) #np may not be flex — `#np{display:flex;flex-direction:column}` at app.css:246.
+  - `[low]` `[patch]` (blind) Visualizer loop runs while hidden — early return on clientWidth 0.
+  - `[low]` `[patch]` (blind) Sleep "1 hour" vs toast "60 minutes" — toast uses button label.
+  - `[medium]` `[patch]` (blind) No tests for new behaviour — grouped with the verification-gap entry.
+  - `[low]` `[reject]` (blind) Vazirmatn first for an English UI — its Latin glyphs serve the UI and it is needed for Persian song titles; not worth the change.
+  - `[false]` `[reject]` (blind) Removing Persian UI is a regression — the intent explicitly asks for no Persian.
+  - `[low]` `[patch]` (blind) Manifest vs meta description differ — unified.
+  - `[medium]` `[patch]` (verification-gap) UI behaviour only covered by an e2e outside the repo; fmtTime untested — e2e moved to test/e2e + `npm run e2e`; pure format.js + unit test.
+  - `[low]` `[patch]` (verification-gap) Pill aria-expanded stale after aria-controls swap — set from target `.open`.
+  - `[low]` `[patch]` (verification-gap) aria-expanded false on first auto-open — same root as above.
+  - `[low]` `[patch]` (edge) Pill aria-expanded stale — same root as above.
+  - `[low]` `[patch]` (edge) Blocked sessionStorage reopens invite on every reconnect — in-memory guard.
+  - `[low]` `[patch]` (edge) Auto-open replaces an already-open sheet — gated on no open sheet.
+  - `[low]` `[patch]` (edge) Toast over the open sheet header on short phones — toast moves to the bottom while a sheet is open.
+  - `[medium]` `[patch]` (edge) Server fallback name 'مهمان' leaks Persian — 'Guest' + test.
+  - `[low]` `[patch]` (edge) icon.svg keeps the old pink/purple — recoloured.
+  - `[low]` `[defer]` (intent) Listener journey only translated, not reworked — covered by the next story (spec-shared-queue-co-dj: listener controls, queue, adding songs).
+  - `[low]` `[reject]` (intent) Persian brand name and font kept — reading C1 (UI language) chosen; the brand name "Ba Ham" is a proper noun.
+  - `[low]` `[reject]` (intent) No phone-render evidence in the repo tests — addressed by the e2e move above (360×640 fit check).
+
+## Auto Run Result
+
+- **Summary:** UI switched to English/LTR with Latin digits. A one-screen phone layout: `#room` is a 100dvh column, the bottom bar is in flow, the cover is `min(78vw,40dvh,340px)`, and the visualizer is hidden at ≤700px height. A calm neutral palette with a single coral accent. The invite sheet opens once for a fresh room, and the status pill leads to the invite while the host is alone. Toasts sit at the top (at the bottom while a sheet is open).
+- **Files:**
+  - `public/css/app.css` -- tokens and phone layout
+  - `public/index.html` -- English copy, banner removed
+  - `public/js/host.js` -- journey, pill and strings
+  - `public/js/listener.js`, `social.js`, `app.js` -- strings
+  - `public/js/ui.js` + new `public/js/format.js` -- pure `fmtTime`
+  - `public/js/visualizer.js` -- solid accent, skips work while hidden
+  - `public/manifest.webmanifest`, `public/sw.js` (v3), `public/icon.svg` -- English, new colours
+  - `server/rooms.js` -- 'Guest' fallback
+  - `test/format.test.js`, `test/server.test.js`, `test/rooms.test.js` -- new and updated tests
+  - `test/e2e/ui.e2e.mjs` + `npm run e2e` -- browser e2e, now in the repo
+- **Review:** 27 findings. 18 patched (4 medium, 14 low), 1 deferred to the next story, 8 rejected (6 false, 2 low). Reasons are in the triage log.
+- **Follow-up review recommended:** true. Two or more medium findings were patched. The named unverified risk is real-device rendering (iOS Safari `dvh`/safe areas, Android Chrome with the URL bar shown), since the e2e only emulates Chrome.
+- **Verification:** `npm test` 22/22 pass. `npm run e2e` 22/22 PASS: audio reaches the listener, the 360×640 fit check passes, and no Persian appears in the UI. A Node scan found no Arabic-script characters in the HTML, JS, manifest or server.
+- **Residual risks:** not tested on a physical phone. The e2e needs a local Chrome and a playwright-core path (env overridable).

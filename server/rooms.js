@@ -9,7 +9,7 @@ const CACHED_KINDS = new Set(['track', 'pos']);
 const RATE = { burst: 5, perSec: 5 }; // chat/react token bucket
 
 const newRoomId = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
-const cleanName = (n) => String(n ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 24) || 'مهمان';
+const cleanName = (n) => String(n ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 24) || 'Guest';
 
 /**
  * In-memory room hub. A "client" is any object with `send(obj)`; the hub

@@ -1,13 +1,13 @@
 {
-  "name": "با هم",
-  "short_name": "با هم",
-  "description": "موسیقی گوشیت رو زنده با عزیزانت گوش بده",
+  "name": "Ba Ham",
+  "short_name": "Ba Ham",
+  "description": "Play songs from your phone — the person you love hears them at the same moment.",
   "start_url": "/",
   "display": "standalone",
-  "dir": "rtl",
-  "lang": "fa",
-  "background_color": "#14111a",
-  "theme_color": "#14111a",
+  "dir": "ltr",
+  "lang": "en",
+  "background_color": "#0B0D12",
+  "theme_color": "#0B0D12",
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]

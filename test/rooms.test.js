@@ -148,5 +148,5 @@ test('names are cleaned and defaulted', () => {
   const { id } = room(s);
   const a = s.client();
   s.hub.handle(a, { t: 'join', room: id, name: '\u0007   ' });
-  assert.equal(a.name, 'مهمان');
+  assert.equal(a.name, 'Guest');
 });

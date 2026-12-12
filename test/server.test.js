@@ -28,7 +28,7 @@ const get = (path) => new Promise((res, rej) => {
 test('serves the app with security headers', async () => {
   const r = await get('/');
   assert.equal(r.status, 200);
-  assert.match(r.body, /با هم/);
+  assert.match(r.body, /<title>Ba Ham<\/title>/);
   assert.match(r.headers['content-security-policy'], /default-src 'self'/);
   assert.equal((await get('/js/host.js')).headers['content-type'], 'text/javascript; charset=utf-8');
 });

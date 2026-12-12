@@ -1,20 +1,13 @@
 export const $ = (id) => document.getElementById(id);
 export const show = (el, on = true) => (typeof el === 'string' ? $(el) : el).classList.toggle('hide', !on);
 
-const FA = '۰۱۲۳۴۵۶۷۸۹';
-export const faNum = (n) => String(n).replace(/\d/g, (d) => FA[d]);
-/** Unicode-isolates a user-supplied name inside a Persian sentence. */
+/** Unicode-isolates a user-supplied name (often Persian) inside an English sentence. */
 export const iso = (s) => `⁨${s}⁩`;
 
-export function fmtTime(sec) {
-  if (!Number.isFinite(sec) || sec < 0) sec = 0;
-  const s = Math.floor(sec % 60), m = Math.floor(sec / 60) % 60, h = Math.floor(sec / 3600);
-  const mm = h ? String(m).padStart(2, '0') : m;
-  return faNum((h ? `${h}:` : '') + `${mm}:${String(s).padStart(2, '0')}`);
-}
+export { fmtTime } from './format.js';
 
 let toastTimer;
-/** toast('text') or toast('text', {action:'برگشت', onAction, ms}) */
+/** toast('text') or toast('text', {action:'Undo', onAction, ms}) */
 export function toast(text, { action, onAction, ms = 3000 } = {}) {
   $('toastText').textContent = text;
   const act = $('toastAct');
