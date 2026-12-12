@@ -1,10 +1,12 @@
-import { $, show, toast, setStatus, fmtTime, iso, store, session, openSheetById, setAmbient, paintRange } from './ui.js';
+import { $, show, toast, setStatus, fmtTime, iso, store, session, openSheetById, setAmbient, paintRange, svg, queueRow, setRowState, queueCount } from './ui.js';
 import { Signal } from './ws.js';
 import { iceConfig, tuneSdp, serial, reportState } from './rtc.js';
 import { readTags } from './id3.js';
 import { library } from './store.js';
 import { startVisualizer } from './visualizer.js';
 import { setupSocial } from './social.js';
+import { countsAsPlayed } from './format.js';
+import { receiveFiles, isAudio } from './files.js';
 
 const EQ_FREQS = [60, 230, 910, 3600, 14000];
 const EQ_LABELS = ['60', '230', '910', '3.6k', '14k'];
@@ -17,7 +19,6 @@ const SEARCH_MIN = 12; // queue search only appears for longer queues
 
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const shuffled = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const svg = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 export async function startHost(name) {
   document.body.classList.add('host');
@@ -53,12 +54,18 @@ export async function startHost(name) {
   let repeat = store.get('baham.repeat', 'off');
   let shuffleOrder = [];
   let sleepTimer = null, sleepAtEnd = false;
+  let finished = false; // the queue ran out (repeat off): a newly added song starts at once
   const byId = (id) => tracks.find((t) => t.id === id);
 
   /* ---------- signaling ---------- */
   let saved = session.get('baham.host') || {};
   let roomId = null, myId = null, online = false, invitedRoom = null;
   const peers = new Map(); // peerId -> {pc, name, run, tries}
+  // Played ids, kept per room once the server has given us the room id.
+  let played = new Set();
+  const playedKey = (r) => `baham.played.${r}`;
+  const savePlayed = () => roomId && store.set(playedKey(roomId), [...played]);
+  const markPlayed = (id) => { if (id && !played.has(id)) { played.add(id); savePlayed(); } };
 
   const sig = new Signal(
     () => { setStatus('Setting up your room…'); sig.send({ t: 'create', name, room: saved.room, hostKey: saved.hostKey }); },
@@ -68,6 +75,11 @@ export async function startHost(name) {
 
   sig.on('created', (m) => {
     if (saved.room && saved.room !== m.room) toast('Your old room had closed. Send the new link.', { ms: 5000 });
+    if (m.room !== roomId) {
+      const old = roomId || saved.room;
+      if (old && old !== m.room) store.del(playedKey(old));
+      played = new Set(store.get(playedKey(m.room), []));
+    }
     roomId = m.room;
     myId = m.peerId;
     online = true;
@@ -85,9 +97,11 @@ export async function startHost(name) {
     for (const id of peers.keys()) if (!live.has(id)) closePeer(id);
     for (const p of m.peers) if (!peers.has(p.peerId)) addPeer(p.peerId, p.name);
     renderPeople();
+    markCurrent();
     const t = byId(current);
     if (t) broadcastTrack(t);
     broadcastPos();
+    broadcastQueue();
   });
   sig.on('error', (m) => {
     if (m.code === 'bad-host-key') { session.del('baham.host'); saved = {}; sig.send({ t: 'create', name }); }
@@ -101,6 +115,39 @@ export async function startHost(name) {
     if (p) social.system(`${iso(p.name)} left`);
     closePeer(m.peerId);
   });
+  /* ---------- listener commands: validated here, the listener is never trusted ---------- */
+  sig.on('control', ({ name: who, data }) => {
+    const a = data?.a;
+    if (!tracks.length || !['toggle', 'next', 'prev', 'play', 'seek'].includes(a)) return;
+    if (a === 'toggle') { togglePlay(); social.system(`${iso(who)} ${audio.paused ? 'paused' : 'resumed'}`); }
+    else if (a === 'next') { next(); social.system(`${iso(who)} skipped`); }
+    else if (a === 'prev') { prev(); social.system(`${iso(who)} went back`); }
+    else if (a === 'play') {
+      const t = byId(data.id);
+      if (!t) return;
+      playTrack(t.id);
+      social.system(`${iso(who)} picked ${iso(t.title)}`);
+    } else if (a === 'seek') {
+      const sec = Number(data.t);
+      if (!Number.isFinite(sec) || !audio.duration) return;
+      audio.currentTime = Math.min(Math.max(sec, 0), audio.duration);
+      social.system(`${iso(who)} jumped to ${fmtTime(audio.currentTime)}`);
+    }
+  });
+
+  // Coalesces "Sara added 2 songs" from files that arrive one by one.
+  // ponytail: files more than 1.5 s apart give separate lines; fine for a couple sharing songs.
+  const adds = new Map();
+  let addsTimer;
+  function noteAdd(who) {
+    adds.set(who, (adds.get(who) || 0) + 1);
+    clearTimeout(addsTimer);
+    addsTimer = setTimeout(() => {
+      for (const [w, n] of adds) { const line = `${iso(w)} added ${n === 1 ? 'a song' : `${n} songs`}`; social.system(line); toast(line); }
+      adds.clear();
+    }, 1500);
+  }
+
   sig.on('signal', ({ from, data }) => {
     const p = peers.get(from);
     if (data.restart) return addPeer(from, p?.name || '', 0);
@@ -119,6 +166,13 @@ export async function startHost(name) {
     const pc = p.pc;
     reportState(pc, (m) => sig.send(m), 'host');
     for (const tr of dest.stream.getAudioTracks()) pc.addTrack(tr, dest.stream);
+    // Listeners share songs over this channel; it must exist before the offer.
+    receiveFiles(pc.createDataChannel('files'), async (file) => {
+      const by = p.name || 'Guest';
+      const ok = await addFiles([file], { by });
+      if (ok) noteAdd(by);
+      return ok;
+    });
     pc.onicecandidate = (e) => e.candidate && sig.send({ t: 'signal', to: peerId, data: { cand: e.candidate.toJSON() } });
     pc.onconnectionstatechange = () => {
       renderPeople();
@@ -209,14 +263,15 @@ export async function startHost(name) {
 
   /* ---------- library ---------- */
   let warnedQuota = false;
-  async function addFiles(files) {
-    const audioFiles = [...files].filter((f) => f.type.startsWith('audio/') || /\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(f.name));
-    if (!audioFiles.length) return toast('No audio files found');
+  /** by: name of the listener who sent the file (empty for the host's own songs). Returns whether anything was added. */
+  async function addFiles(files, { by = '' } = {}) {
+    const audioFiles = [...files].filter(isAudio);
+    if (!audioFiles.length) { toast('No audio files found'); return false; }
     const added = [];
     for (const file of audioFiles) {
       const tag = await readTags(file);
       const t = { id: newId(), file, title: tag.title || file.name, artist: tag.artist || '', album: tag.album || '',
-        cover: tag.picture ? new Blob([tag.picture.data], { type: tag.picture.mime }) : null, duration: 0 };
+        cover: tag.picture ? new Blob([tag.picture.data], { type: tag.picture.mime }) : null, duration: 0, by };
       hydrate(t);
       tracks.push(t);
       added.push(t.id);
@@ -226,8 +281,10 @@ export async function startHost(name) {
     saveOrder();
     render();
     probeDurations();
-    toast(added.length === 1 ? 'Song added' : `${added.length} songs added`);
+    if (!by) toast(added.length === 1 ? 'Song added' : `${added.length} songs added`);
     if (!current) playTrack(shuffle ? shuffleOrder[0] : added[0]);
+    else if (finished) playTrack(added[0]);
+    return true;
   }
 
   function hydrate(t) {
@@ -239,6 +296,8 @@ export async function startHost(name) {
     const i = tracks.findIndex((t) => t.id === id);
     if (i < 0) return;
     const t = tracks[i], si = shuffleOrder.indexOf(id), wasCurrent = id === current, wasPlaying = !audio.paused;
+    const wasPlayed = played.delete(id);
+    savePlayed();
     if (wasCurrent) {
       const o = order();
       const nextId = o.slice(o.indexOf(current) + 1).find((x) => x !== id);
@@ -252,6 +311,7 @@ export async function startHost(name) {
     toast('Removed', { action: 'Undo', onAction: () => {
       tracks.splice(Math.min(i, tracks.length), 0, t);
       if (si >= 0) shuffleOrder.splice(Math.min(si, shuffleOrder.length), 0, id);
+      if (wasPlayed) { played.add(id); savePlayed(); }
       library.put(t);
       saveOrder();
       render();
@@ -292,6 +352,7 @@ export async function startHost(name) {
     }
     probe.removeAttribute('src');
     probing = false;
+    broadcastQueue();
   }
 
   /* ---------- playback ---------- */
@@ -300,6 +361,8 @@ export async function startHost(name) {
   function playTrack(id, { autoplay = true } = {}) {
     const t = byId(id);
     if (!t) return;
+    if (current && current !== id && countsAsPlayed(audio.currentTime, audio.duration)) markPlayed(current);
+    finished = false;
     current = id;
     store.set('baham.current', id);
     if (audio.src) URL.revokeObjectURL(audio.src);
@@ -315,9 +378,13 @@ export async function startHost(name) {
     if (!o.length) return;
     let i = o.indexOf(current) + 1;
     if (i >= o.length) {
-      if (auto && repeat === 'off') { audio.pause(); audio.currentTime = 0; return; }
-      if (shuffle) { shuffleOrder = shuffled(tracks.map((t) => t.id)); return playTrack(shuffleOrder[0]); }
-      i = 0;
+      if (auto && repeat === 'off') { audio.pause(); audio.currentTime = 0; finished = true; return markCurrent(); }
+      // A new cycle starts: everything is up next again.
+      if (shuffle) shuffleOrder = shuffled(tracks.map((t) => t.id));
+      playTrack(order()[0]);
+      played.clear();
+      savePlayed();
+      return markCurrent();
     }
     playTrack(o[i]);
   }
@@ -353,6 +420,7 @@ export async function startHost(name) {
   }
 
   audio.addEventListener('ended', () => {
+    markPlayed(current);
     if (sleepAtEnd) { setSleep(''); toast('Good night 🌙'); broadcastPos(); return; }
     if (repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
     next(true);
@@ -364,9 +432,10 @@ export async function startHost(name) {
     $('tDur').textContent = fmtTime(audio.duration);
     const t = byId(current);
     if (t) broadcastTrack(t);
+    broadcastPos(); // listeners need the duration to seek
   });
   let badStreak = 0; // stop skipping if every file in the queue is unplayable
-  audio.addEventListener('playing', () => { badStreak = 0; });
+  audio.addEventListener('playing', () => { badStreak = 0; if (finished) { finished = false; markCurrent(); } });
   audio.addEventListener('error', () => {
     if (!current) return;
     if (++badStreak >= tracks.length) { badStreak = 0; audio.pause(); return toast('None of these files will play'); }
@@ -443,6 +512,7 @@ export async function startHost(name) {
     shuffle = !shuffle;
     if (shuffle) shuffleOrder = [current, ...shuffled(tracks.map((t) => t.id).filter((id) => id !== current))].filter(Boolean);
     applyShuffle();
+    broadcastQueue();
     toast(shuffle ? 'Shuffle on' : 'Shuffle off');
   };
   function applyRepeat() {
@@ -455,6 +525,7 @@ export async function startHost(name) {
   $('repeatBtn').onclick = () => {
     repeat = { off: 'all', all: 'one', one: 'off' }[repeat];
     applyRepeat();
+    broadcastQueue();
     toast(REPEAT_LABEL[repeat]);
   };
 
@@ -528,34 +599,29 @@ export async function startHost(name) {
   setSleep('');
 
   /* ---------- queue UI ---------- */
+  // Once the queue has run out, the last song is played, not current.
+  const stateOf = (id) => (id === current && !finished ? 'current' : played.has(id) ? 'played' : 'upcoming');
   function markCurrent() {
-    for (const li of $('queue').children) {
-      const on = li.dataset.id === current;
-      li.classList.toggle('on', on);
-      li.querySelector('.qplay')?.setAttribute('aria-current', on ? 'true' : 'false');
-    }
+    for (const li of $('queue').children) setRowState(li, stateOf(li.dataset.id));
+    $('qCount').textContent = queueCount(tracks.map((t) => stateOf(t.id)));
+    broadcastQueue();
+  }
+
+  /** Everyone sees the same queue: display order, with played/current/upcoming. */
+  let queueTimer;
+  function broadcastQueue() {
+    clearTimeout(queueTimer);
+    queueTimer = setTimeout(() => sig.send({ t: 'broadcast', kind: 'queue', data: {
+      items: tracks.map((t) => ({ id: t.id, title: t.title, artist: t.artist || '', duration: t.duration || 0, state: stateOf(t.id), by: t.by || '' })),
+      shuffle, repeat } }), 150);
   }
 
   function render() {
     show('qTools', tracks.length >= SEARCH_MIN);
     const q = tracks.length >= SEARCH_MIN ? $('qSearch').value.trim().toLowerCase() : '';
     const items = tracks.filter((t) => !q || `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q));
-    $('queue').replaceChildren(...items.map((t) => {
-      const li = document.createElement('li');
-      li.dataset.id = t.id;
-      li.innerHTML = `${q ? '' : `<button class="icon handle" type="button" aria-label="Move (Alt + arrow keys)">${svg('grip')}</button>`}
-        ${t.coverUrl ? '<img class="thumb" alt="">' : `<span class="thumb">${svg('music', 'sm')}</span>`}
-        <button class="qplay qm btn" type="button"><span class="qt" dir="auto"></span><span class="qa" dir="auto"></span></button>
-        <span class="qd num">${t.duration ? fmtTime(t.duration) : ''}</span>
-        <button class="icon rm" type="button">${svg('x', 'sm')}</button>`;
-      if (t.coverUrl) li.querySelector('img').src = t.coverUrl;
-      li.querySelector('.qt').textContent = t.title;
-      li.querySelector('.qa').textContent = t.artist;
-      li.querySelector('.rm').setAttribute('aria-label', `Remove ${t.title}`);
-      return li;
-    }));
+    $('queue').replaceChildren(...items.map((t) => queueRow(t, { handle: !q, remove: true })));
     markCurrent();
-    $('qCount').textContent = tracks.length ? `(${tracks.length})` : '';
     show('qEmpty', !tracks.length);
     if (!current) showNowPlaying(null);
     renderPeople();
@@ -602,6 +668,7 @@ export async function startHost(name) {
       h.removeEventListener('pointermove', move);
       tracks = [...list.children].map((x) => byId(x.dataset.id));
       saveOrder();
+      broadcastQueue();
     };
     h.addEventListener('pointermove', move);
     h.addEventListener('pointerup', up, { once: true });
@@ -615,6 +682,8 @@ export async function startHost(name) {
     tracks.forEach((t) => t.coverUrl && URL.revokeObjectURL(t.coverUrl));
     tracks = [];
     shuffleOrder = [];
+    played.clear();
+    savePlayed();
     library.clear();
     render();
   };

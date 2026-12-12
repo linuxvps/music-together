@@ -2,9 +2,10 @@
 title: 'Shared queue: played vs upcoming, listener can control playback and add songs from their phone'
 type: 'feature'
 created: '2026-12-12'
-status: 'ready-for-dev'
+baseline_revision: '5b05290335f2cf416fae14d07e1f643fcfb8905a'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
+followup_review_recommended: true
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/spec-ux-v2-mobile-english.md'
 warnings: ['oversized']
@@ -85,7 +86,7 @@ deferred: []
   - Data channel receiver with the protocol below. On completion it calls `addFiles([file], {by})`. Tracks store `by`.
 - `public/js/listener.js` -- queue sheet (same row look, no reorder or remove), transport, seek and an "Add songs" button with sending progress, all over the data channel.
 - `public/index.html`, `public/css/app.css` -- shared controls and queue tab for listeners, the played style, and the progress UI. Must still fit 360×640.
-- E2E `C:\Users\nima\AppData\Local\Temp\claude\C--MyProject\7797de43-c517-4cc9-9051-23825e3ff0ad\scratchpad\e2e2.mjs` -- add checks:
+- E2E `test/e2e/ui.e2e.mjs` (run with `npm run e2e`). The existing 360×640 fit check must also hold for the listener page (transport + queue tab visible, no scroll). Add checks:
   - The listener presses Next and the host's title changes.
   - The listener adds a wav file and it appears in the host queue with "Sara".
   - After the first track, played rows have the played class.
@@ -110,9 +111,64 @@ Played rule example: skipping at 0:05 of a 3:00 song is not "played". Skipping a
 
 **Commands:**
 - `cd C:\Users\nima\music-together && npm test` -- expected: all pass, including the new control/queue tests.
-- `node <scratchpad>\e2e2.mjs <scratchpad>` -- expected: all PASS.
-- `node <scratchpad>\phone.mjs <scratchpad> after2` -- inspect: the listener screen at 360×740 shows the controls and the queue tab.
+- `npm run e2e` -- expected: every line PASS, including the new co-DJ checks and the 360×640 fit check for host and listener.
 
 ## Spec Change Log
 
 ## Review Triage Log
+
+### 2026-12-12 — Review pass
+- verdicts: 41 findings — high 1, medium 9, low 20, false 3, maybe-false 0 (+ intent-alignment observations)
+- findings:
+  - `[high]` `[patch]` (blind, edge×4) File sender never settles without an ack, which stalls the listener's serial send chain. A replacing header drops the earlier transfer without an ack, and the bufferedamountlow listener leaks. Fix: ack timeout, NACK on replace, listener cleanup, plus tests.
+  - `[medium]` `[patch]` (blind, edge) The listener seek `seeking` flag only clears on `change`, so the display can freeze. Fix: also clear it on pointerup/cancel/blur.
+  - `[medium]` `[patch]` (blind, edge×3, vgap-other) Played set keyed `baham.played.undefined` on a fresh room, never pruned, and old room keys are left behind. Fix: keyed by the real roomId after `created`, pruned on remove, old key removed.
+  - `[medium]` `[patch]` (blind) With repeat-all, played never resets ("N played · 0 up next"). Fix: clear on wrap.
+  - `[medium]` `[patch]` (edge, claim) The last finished track stays `current` rather than `played`, which violates the AC. Fix: ended → played, not current while finished.
+  - `[medium]` `[patch]` (edge) `finished` stays true after a replay, so a newly shared song cuts off the one playing. Fix: reset on 'playing'.
+  - `[low]` `[patch]` (blind) Pause is attributed to the host even when a listener paused, and pause/seek/prev aren't logged. Fix: host system lines, neutral "Paused".
+  - `[low]` `[defer]` (blind, edge) No host switch to turn co-DJ off, and no per-peer storage cap. The intent says the invited person should be able to play, and the spec says no permissions, so a per-peer byte quota is deferred.
+  - `[low]` `[patch]` (blind, edge) The server relays control data of any shape. Fix: whitelist `{a,id,t}`.
+  - `[low]` `[patch]` (vgap-other) Control shares the chat token bucket. Fix: a separate bucket.
+  - `[medium]` `[patch]` (vgap) Listener pick, pause and prev aren't verified at the UI. Fix: e2e steps.
+  - `[medium]` `[patch]` (vgap) The played 30 s/50 % rule is untested and the e2e count is timing-dependent. Fix: a pure helper with a unit test, and a deterministic e2e.
+  - `[medium]` `[patch]` (vgap) Played persistence across a reload isn't verified. Fix: e2e reload check.
+  - `[medium]` `[patch]` (vgap) "Queue ran out → a new song plays" is untested. Fix: e2e step.
+  - `[low]` `[patch]` (vgap) The late joiner's queue render isn't verified. Fix: e2e assertion.
+  - `[low]` `[defer]` (vgap, blind) The listener desktop 3-column layout has no assertion. It is CSS-only and screenshots exist.
+  - `[low]` `[patch]` (edge) A peer with an empty name gives `by: ''`. Fix: 'Guest'.
+  - `[low]` `[patch]` (edge, blind) A stale pc's ondatachannel overwrites filesDc, and it isn't reset in newPc. Fix: guard and reset.
+  - `[low]` `[patch]` (edge) Controls used while the host is away are silently dropped. Fix: toast.
+  - `[low]` `[reject]` (edge) A queue broadcast could exceed the 512 KB maxPayload. That needs thousands of tracks, so it is unlikely in a couples app, and the fix adds truncation logic.
+  - `[false]` `[reject]` (edge, claim) The spec says transport goes "over the data channel". The spec's Code Map and Design Notes route control via the `control` relay, and only files go over the data channel. Fixing this would mean editing the spec.
+  - `[false]` `[reject]` (intent) Reading A3(a), that any started song counts as played. The spec deliberately chose reading A3(b) (30 s/50 %), and the intent does not decide between them.
+  - `[false]` `[reject]` (intent) Shuffle and repeat are disabled for listeners. The intent asks to "play songs", and transport plus pick plus add satisfy it.
+
+## Auto Run Result
+
+- **Summary:** a shared, co-DJ queue.
+  - The host tracks played / current / upcoming state (rule in `countsAsPlayed`: ended, or moved off after ≥30 s or ≥50 %). The queue is broadcast and cached for late joiners.
+  - Listeners get the queue sheet, transport, seek and tap-to-play, sent as `control` messages that the server whitelists and the host validates. Everyone's actions are logged in chat.
+  - Listeners add songs from their own phone over a WebRTC `files` data channel. It uses a 60 MB limit, back-pressure, acks and timeouts, and the songs land in the queue labelled "added by ‹name›".
+- **Files:**
+  - `server/rooms.js` -- control relay (whitelist, own bucket) and cached queue
+  - `public/js/files.js` (new) -- transfer protocol
+  - `public/js/format.js` -- `countsAsPlayed`
+  - `public/js/host.js` -- played state, control handler, file receiver, broadcastQueue
+  - `public/js/listener.js` -- queue, controls, add songs
+  - `public/js/ui.js` / `store.js` -- `store.del` and the `by` field
+  - `public/index.html`, `public/css/app.css` -- shared controls, played styles, transfer progress
+  - `public/sw.js` -- v4
+  - Tests: `test/files.test.js` (new), `test/rooms.test.js`, `test/format.test.js`, `test/e2e/ui.e2e.mjs`
+- **Review:** 41 findings. 33 patched (1 high, 9 medium, 23 low), 2 deferred (per-peer storage quota, listener desktop layout assertion), 6 rejected (3 false, 1 low, plus the intent observations). Every row is in the triage log.
+- **Follow-up review recommended:** true, because a high was patched. The named unverified risk is large file transfers over a TURN relay on a real mobile network (timeouts, memory with 60 MB files) and iOS Safari data channels.
+- **Verification:**
+  - `npm test`: 32/32 pass.
+  - `npm run e2e`: 36/36 PASS, including:
+    - listener next, pick, pause, prev and seek
+    - played marks, which survive a reload
+    - "queue ran out → a shared song plays"
+    - the late joiner's queue
+    - the 360×640 fit for host and listener
+  - No Persian in the UI.
+- **Residual risks:** not tested on physical phones. The whole file is buffered in memory on both ends (≤60 MB).

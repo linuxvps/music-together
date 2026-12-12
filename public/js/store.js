@@ -41,8 +41,8 @@ export const library = {
   },
   /** Returns false when the device refused (quota). */
   async put(track) {
-    const { id, file, title, artist, album, cover, duration } = track;
-    try { await tx('tracks', 'readwrite', (s) => s.put({ id, file, title, artist, album, cover, duration })); return true; }
+    const { id, file, title, artist, album, cover, duration, by } = track;
+    try { await tx('tracks', 'readwrite', (s) => s.put({ id, file, title, artist, album, cover, duration, by })); return true; }
     catch { return false; }
   },
   async remove(ids) {

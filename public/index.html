@@ -29,6 +29,7 @@
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
@@ -97,8 +98,8 @@
   </header>
 
   <div class="grid">
-    <!-- queue (host) -->
-    <section id="queueSheet" class="sheet panelize host-only" role="dialog" aria-labelledby="queueTitle">
+    <!-- queue (shared: everyone can pick, skip and add songs) -->
+    <section id="queueSheet" class="sheet panelize" role="dialog" aria-labelledby="queueTitle">
       <div class="grab" aria-hidden="true"></div>
       <header>
         <h2 id="queueTitle">Queue <span id="qCount" class="muted small num"></span></h2>
@@ -109,10 +110,11 @@
         <button class="icon close" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
       </header>
       <div class="body">
-        <div id="qTools" class="qtools hide">
+        <div id="qTools" class="qtools host-only hide">
           <input id="qSearch" class="input" type="search" placeholder="Search the queue…" aria-label="Search the queue" dir="auto">
           <button id="qClear" class="icon" type="button" aria-label="Clear the whole queue"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>
         </div>
+        <ul id="xfers" class="xfers listener-only" aria-label="Sending songs"></ul>
         <ol id="queue" class="qlist" aria-label="Queued songs"></ol>
         <div id="qEmpty" class="empty">
           <svg class="i xl" aria-hidden="true"><use href="#i-music"/></svg>
@@ -138,16 +140,12 @@
         </div>
         <canvas id="viz" height="32" aria-hidden="true"></canvas>
 
-        <div class="progress host-only">
+        <div class="progress">
           <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Song position">
           <div class="times ltr num"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
         </div>
-        <div class="progress listener-only">
-          <div class="bar" aria-hidden="true"><i id="lBar"></i></div>
-          <div class="times ltr num"><span id="lCur">0:00</span><span id="lDur">0:00</span></div>
-        </div>
 
-        <div class="controls host-only">
+        <div class="controls">
           <button id="shuffleBtn" class="icon small-btn" type="button" aria-label="Shuffle" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-shuffle"/></svg></button>
           <button id="prevBtn" class="icon" type="button" aria-label="Previous song"><svg class="i lg" aria-hidden="true"><use href="#i-prev"/></svg></button>
           <button id="playBtn" class="icon play" type="button" aria-label="Play"><svg class="i" aria-hidden="true"><use id="playIcon" href="#i-play"/></svg></button>
@@ -190,7 +188,7 @@
   </div>
 
   <nav class="bottombar" aria-label="Sections">
-    <button class="tab panel-tab host-only" type="button" data-sheet="queueSheet" aria-controls="queueSheet" aria-expanded="false">
+    <button class="tab panel-tab" type="button" data-sheet="queueSheet" aria-controls="queueSheet" aria-expanded="false">
       <svg class="i" aria-hidden="true"><use href="#i-queue"/></svg>Queue
     </button>
     <button class="tab panel-tab host-only" type="button" data-sheet="chatSheet" aria-controls="chatSheet" aria-expanded="false">

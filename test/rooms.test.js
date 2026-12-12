@@ -150,3 +150,46 @@ test('names are cleaned and defaulted', () => {
   s.hub.handle(a, { t: 'join', room: id, name: '\u0007   ' });
   assert.equal(a.name, 'Guest');
 });
+
+test('control goes listener -> host only, and is rate limited', () => {
+  const s = setup();
+  const { host, id } = room(s);
+  const a = s.client(), b = s.client();
+  s.hub.handle(a, { t: 'join', room: id, name: 'Sara' });
+  s.hub.handle(b, { t: 'join', room: id, name: 'b' });
+  s.hub.handle(a, { t: 'control', data: { a: 'next' } });
+  assert.deepEqual(host.last('control'), { t: 'control', from: a.id, name: 'Sara', data: { a: 'next' } });
+  assert.equal(b.last('control'), undefined);
+  s.hub.handle(host, { t: 'control', data: { a: 'next' } });
+  assert.equal(host.inbox.filter((m) => m.t === 'control').length, 1); // the host's own control is dropped
+  s.hub.handle(s.client(), { t: 'control', data: { a: 'next' } }); // room-less sender
+  for (let i = 0; i < 10; i++) s.hub.handle(a, { t: 'control', data: { a: 'toggle' } });
+  assert.equal(host.inbox.filter((m) => m.t === 'control').length, 5); // burst of 5
+  // Control has its own bucket: a burst of skips doesn't mute her chat.
+  s.hub.handle(a, { t: 'chat', text: 'hi' });
+  assert.equal(host.last('chat').text, 'hi');
+});
+
+test('control junk is dropped; only {a, id, t} of the right types is relayed', () => {
+  const s = setup();
+  const { host, id } = room(s);
+  const a = s.client();
+  s.hub.handle(a, { t: 'join', room: id, name: 'Sara' });
+  s.hub.handle(a, { t: 'control', data: { a: 'rm -rf' } });
+  s.hub.handle(a, { t: 'control', data: 'next' });
+  s.hub.handle(a, { t: 'control' });
+  assert.equal(host.last('control'), undefined);
+  s.hub.handle(a, { t: 'control', data: { a: 'play', id: 'x'.repeat(65), t: 'NaN', blob: 'y'.repeat(1000) } });
+  assert.deepEqual(host.last('control').data, { a: 'play' });
+  s.hub.handle(a, { t: 'control', data: { a: 'seek', t: 83.5, id: 'abc' } });
+  assert.deepEqual(host.last('control').data, { a: 'seek', id: 'abc', t: 83.5 });
+});
+
+test('queue is cached for late joiners', () => {
+  const s = setup();
+  const { host, id } = room(s);
+  s.hub.handle(host, { t: 'broadcast', kind: 'queue', data: { items: [{ id: 'x', state: 'played' }] } });
+  const late = s.client();
+  s.hub.handle(late, { t: 'join', room: id, name: 'late' });
+  assert.equal(late.last('joined').snapshot.queue.items[0].state, 'played');
+});

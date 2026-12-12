@@ -4,7 +4,36 @@ export const show = (el, on = true) => (typeof el === 'string' ? $(el) : el).cla
 /** Unicode-isolates a user-supplied name (often Persian) inside an English sentence. */
 export const iso = (s) => `⁨${s}⁩`;
 
-export { fmtTime } from './format.js';
+import { fmtTime } from './format.js';
+export { fmtTime };
+
+export const svg = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+
+/* ---------- queue rows, shared by host and listener ---------- */
+/** t: {id,title,artist,duration,by,coverUrl?}. The host also gets a drag handle and a remove button. */
+export function queueRow(t, { handle = false, remove = false } = {}) {
+  const li = document.createElement('li');
+  li.dataset.id = t.id;
+  li.innerHTML = `${handle ? `<button class="icon handle" type="button" aria-label="Move (Alt + arrow keys)">${svg('grip')}</button>` : ''}
+    ${t.coverUrl ? '<img class="thumb" alt="">' : `<span class="thumb">${svg('music', 'sm')}</span>`}
+    <button class="qplay qm btn" type="button"><span class="qt" dir="auto"></span><span class="qa" dir="auto"></span><span class="sr qs-label">, played</span></button>
+    <span class="qs">${svg('check', 'sm')}</span>
+    <span class="qd num">${t.duration ? fmtTime(t.duration) : ''}</span>
+    ${remove ? `<button class="icon rm" type="button">${svg('x', 'sm')}</button>` : ''}`;
+  if (t.coverUrl) li.querySelector('img').src = t.coverUrl;
+  li.querySelector('.qt').textContent = t.title;
+  li.querySelector('.qa').textContent = [t.artist, t.by && `added by ${iso(t.by)}`].filter(Boolean).join(' · ');
+  li.querySelector('.rm')?.setAttribute('aria-label', `Remove ${t.title}`);
+  return li;
+}
+/** state: 'played' | 'current' | 'upcoming' */
+export function setRowState(li, state) {
+  li.classList.toggle('on', state === 'current');
+  li.classList.toggle('played', state === 'played');
+  li.querySelector('.qplay')?.setAttribute('aria-current', state === 'current' ? 'true' : 'false');
+}
+export const queueCount = (states) => states.length
+  ? `${states.filter((s) => s === 'played').length} played · ${states.filter((s) => s === 'upcoming').length} up next` : '';
 
 let toastTimer;
 /** toast('text') or toast('text', {action:'Undo', onAction, ms}) */
@@ -92,6 +121,7 @@ export function setAmbient(src) {
 export const store = {
   get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { /* private mode */ } },
 };
 export const session = {
   get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } },

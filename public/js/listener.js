@@ -1,8 +1,9 @@
-import { $, show, toast, setStatus, fmtTime, iso, store, setAmbient, paintRange } from './ui.js';
+import { $, show, toast, setStatus, fmtTime, iso, store, setAmbient, paintRange, queueRow, setRowState, queueCount } from './ui.js';
 import { Signal } from './ws.js';
 import { iceConfig, tuneSdp, serial, reportState } from './rtc.js';
 import { startVisualizer } from './visualizer.js';
 import { setupSocial } from './social.js';
+import { sendFile, isAudio, MAX_FILE } from './files.js';
 
 const MAX_RESTARTS = 3;
 
@@ -25,6 +26,7 @@ export async function startListener(roomId, name, hostHint = '') {
   let hostName = hostHint || 'The host';
   let pc = null, run = serial(), myId = null, restarts = 0, hostOnline = false, hasTrack = false, audioOk = false, dead = false;
   let pos = { pos: 0, dur: 0, playing: false, at: performance.now() };
+  let filesDc = null; // opened by the host; carries the songs we share
 
   /* ---------- stage: one full panel per waiting/failure state ---------- */
   function stage(kind) {
@@ -74,12 +76,15 @@ export async function startListener(roomId, name, hostHint = '') {
     () => { setStatus('Joining…'); sig.send({ t: 'join', room: roomId, name }); },
     () => { if (!dead) setStatus("You're offline, reconnecting…", 'bad'); },
   );
-  const social = setupSocial(sig, () => myId);
+  setupSocial(sig, () => myId);
+  /** Playback commands go to the host, which validates and applies them. */
+  const control = (data) => (hostOnline ? sig.send({ t: 'control', data }) : toast(`${iso(hostName)} is offline`));
 
   function newPc(hostId) {
     pc?.close();
     run = serial();
     const p = (pc = new RTCPeerConnection(cfg));
+    filesDc = null;
     reportState(p, (m) => sig.send(m), 'listener');
     p.onicecandidate = (e) => e.candidate && sig.send({ t: 'signal', to: hostId, data: { cand: e.candidate.toJSON() } });
     p.ontrack = (e) => {
@@ -89,6 +94,7 @@ export async function startListener(roomId, name, hostHint = '') {
       vizSrc = ctx.createMediaStreamSource(e.streams[0]);
       vizSrc.connect(analyser); // analyser only; the <audio> element does the playback
     };
+    p.ondatachannel = (e) => { if (p === pc && e.channel.label === 'files') filesDc = e.channel; };
     p.onconnectionstatechange = () => {
       if (p !== pc) return;
       const s = p.connectionState;
@@ -124,6 +130,7 @@ export async function startListener(roomId, name, hostHint = '') {
     audioOk = false;
     if (m.snapshot.track) showTrack(m.snapshot.track);
     if (m.snapshot.pos) setPos(m.snapshot.pos);
+    if (m.snapshot.queue) renderQueue(m.snapshot.queue);
     status();
     refresh();
   });
@@ -155,6 +162,7 @@ export async function startListener(roomId, name, hostHint = '') {
   sig.on('state', ({ kind, data }) => {
     if (kind === 'track') showTrack(data);
     else if (kind === 'pos') setPos(data);
+    else if (kind === 'queue') renderQueue(data);
   });
   sig.on('count', (m) => renderPeople(m.n));
   sig.on('host-away', () => { hostOnline = false; audioOk = false; status(); refresh(); });
@@ -189,18 +197,84 @@ export async function startListener(roomId, name, hostHint = '') {
 
   function setPos(p) {
     pos = { ...p, at: performance.now() };
-    $('listenState').textContent = p.playing ? 'Playing' : `${iso(hostName)} paused the song`;
+    $('listenState').textContent = p.playing ? 'Playing' : 'Paused';
     $('stage').classList.toggle('paused', !p.playing);
     $('stage').classList.toggle('idle', false);
+    $('playIcon').setAttribute('href', p.playing ? '#i-pause' : '#i-play');
+    $('playBtn').setAttribute('aria-label', p.playing ? 'Pause' : 'Play');
     status();
   }
 
+  let seeking = false;
   setInterval(() => {
     const cur = Math.min(pos.dur || Infinity, pos.pos + (pos.playing ? (performance.now() - pos.at) / 1000 : 0));
-    $('lCur').textContent = fmtTime(cur);
-    $('lDur').textContent = fmtTime(pos.dur);
-    $('lBar').style.width = `${pos.dur ? (cur / pos.dur) * 100 : 0}%`;
+    $('tDur').textContent = fmtTime(pos.dur);
+    if (seeking) return;
+    $('tCur').textContent = fmtTime(cur);
+    $('seek').value = pos.dur ? (cur / pos.dur) * 1000 : 0;
+    $('seek').setAttribute('aria-valuetext', `${fmtTime(cur)} of ${fmtTime(pos.dur)}`);
+    paintRange($('seek'));
   }, 250);
+
+  /* ---------- shared controls: transport, seek, queue taps ---------- */
+  $('playBtn').onclick = () => control({ a: 'toggle' });
+  $('nextBtn').onclick = () => control({ a: 'next' });
+  $('prevBtn').onclick = () => control({ a: 'prev' });
+  // Shuffle/repeat are the host's settings; listeners see their state only.
+  $('shuffleBtn').disabled = $('repeatBtn').disabled = true;
+  const seekTo = () => ($('seek').value / 1000) * (pos.dur || 0);
+  $('seek').addEventListener('input', () => { seeking = true; paintRange($('seek')); $('tCur').textContent = fmtTime(seekTo()); });
+  // Letting go without a change (or a cancelled drag) must not freeze the position display.
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) $('seek').addEventListener(ev, () => setTimeout(() => { seeking = false; }));
+  $('seek').addEventListener('change', () => {
+    seeking = false;
+    if (!pos.dur) return;
+    pos = { ...pos, pos: seekTo(), at: performance.now() };
+    control({ a: 'seek', t: pos.pos });
+  });
+  $('queue').addEventListener('click', (e) => {
+    const id = e.target.closest('li')?.dataset.id;
+    if (id) control({ a: 'play', id });
+  });
+
+  function renderQueue(q) {
+    if (!Array.isArray(q?.items)) return;
+    $('queue').replaceChildren(...q.items.map((t) => { const li = queueRow(t); setRowState(li, t.state); return li; }));
+    $('qCount').textContent = queueCount(q.items.map((t) => t.state));
+    show('qEmpty', !q.items.length);
+    for (const [id, on] of [['shuffleBtn', !!q.shuffle], ['repeatBtn', q.repeat === 'all' || q.repeat === 'one']]) {
+      $(id).classList.toggle('on', on);
+      $(id).setAttribute('aria-pressed', on);
+    }
+    $('repeatIcon').setAttribute('href', q.repeat === 'one' ? '#i-repeat1' : '#i-repeat');
+  }
+
+  /* ---------- add songs from this phone: sent to the host over the data channel, one at a time ---------- */
+  let sending = Promise.resolve();
+  $('fileInput').onchange = (e) => { sendSongs([...e.target.files]); e.target.value = ''; };
+  function sendSongs(files) {
+    for (const f of files) {
+      if (!isAudio(f)) { toast(`${iso(f.name)} isn't an audio file`); continue; }
+      if (f.size > MAX_FILE) { toast(`${iso(f.name)} is too big. The limit is 60 MB.`); continue; }
+      const li = document.createElement('li');
+      li.innerHTML = '<span class="xn" dir="auto"></span><progress max="1" value="0"></progress>';
+      li.querySelector('.xn').textContent = f.name;
+      const bar = li.querySelector('progress');
+      bar.setAttribute('aria-label', `Sending ${f.name}`);
+      $('xfers').append(li);
+      sending = sending
+        .then(() => {
+          if (filesDc?.readyState !== 'open') throw new Error('not connected');
+          return sendFile(filesDc, f, (x) => { bar.value = x; });
+        })
+        .then(() => li.remove(), () => {
+          li.classList.add('bad');
+          li.querySelector('.xn').textContent = `Couldn't send ${iso(f.name)}`;
+          toast(`Couldn't send ${iso(f.name)}`);
+          setTimeout(() => li.remove(), 6000);
+        });
+    }
+  }
 
   /* ---------- volume (hidden where the browser ignores it, e.g. iOS) ---------- */
   const probe = new Audio();

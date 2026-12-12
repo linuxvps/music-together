@@ -99,8 +99,6 @@ input[type=range]:active::-webkit-slider-thumb{transform:scale(1.3)}
 .paused #viz,.idle #viz{opacity:0}
 .progress{width:100%;margin-top:4px}
 .times{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:-6px}
-.bar{height:4px;border-radius:2px;background:#FFFFFF24;overflow:hidden;margin:20px 0 14px;direction:ltr}
-.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s linear}
 .controls{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:8px;direction:ltr}
 .controls .icon{width:56px;height:56px}
 .controls .small-btn{width:44px;height:44px;position:relative;color:var(--muted)}
@@ -150,14 +148,12 @@ input[type=range]:active::-webkit-slider-thumb{transform:scale(1.3)}
 /* desktop: queue & chat become columns */
 @media (min-width:1000px){
   .room.host .grid,.room.listener .grid{display:grid;max-width:1280px;margin:0 auto;gap:20px;padding:0 20px;align-items:start}
-  .room.host .grid{grid-template-columns:minmax(300px,1fr) minmax(380px,480px) minmax(300px,1fr)}
-  .room.listener .grid{grid-template-columns:minmax(380px,1fr) minmax(320px,420px)}
-  .room .stage{grid-column:auto}
+  .room .grid{grid-template-columns:minmax(300px,1fr) minmax(380px,480px) minmax(300px,1fr)}
   .sheet.panelize{position:sticky;top:calc(var(--topbar) + 12px);transform:none;visibility:visible;border-radius:var(--r-xl);max-height:calc(100dvh - var(--topbar) - 32px);z-index:1;margin:12px 0 0;box-shadow:none}
   .sheet.panelize .grab,.sheet.panelize .close{display:none}
-  .room.host #queueSheet{grid-column:1;grid-row:1}
-  .room.host .stage{grid-column:2;grid-row:1}
-  .room.host #chatSheet{grid-column:3;grid-row:1}
+  .room #queueSheet{grid-column:1;grid-row:1}
+  .room .stage{grid-column:2;grid-row:1}
+  .room #chatSheet{grid-column:3;grid-row:1}
   .bottombar .tab.panel-tab,.bottombar .peek{display:none}
   .room.listener .bottombar{display:none}
   .room{padding-bottom:24px}
@@ -180,6 +176,21 @@ input[type=range]:active::-webkit-slider-thumb{transform:scale(1.3)}
 .qlist .qd{font-size:12px;color:var(--muted)}
 .qlist .handle{cursor:grab;touch-action:none;color:var(--muted)}
 .qlist .rm{color:var(--muted)}
+/* played: dimmed + a check icon (and "played" for screen readers), so it never relies on colour alone */
+.qlist li.played .thumb{opacity:.45}
+.qlist li.played .qt{color:var(--muted);font-weight:400}
+.qlist .qs{display:grid;place-items:center;color:var(--muted)}
+.qlist li:not(.played) .qs,.qlist li:not(.played) .qs-label{display:none}
+#qCount{display:block;font-size:13px;font-weight:500;line-height:1.4}
+.xfers{list-style:none;margin:0 0 8px;padding:0;display:flex;flex-direction:column;gap:6px}
+.xfers li{display:flex;flex-direction:column;gap:4px;padding:8px 12px;border-radius:var(--r-md);background:var(--elevated);font-size:14px}
+.xfers .xn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xfers progress{width:100%;height:4px;appearance:none;-webkit-appearance:none;border:0;border-radius:2px;background:#FFFFFF24;accent-color:var(--accent)}
+.xfers progress::-webkit-progress-bar{background:#FFFFFF24;border-radius:2px}
+.xfers progress::-webkit-progress-value{background:var(--accent);border-radius:2px}
+.xfers progress::-moz-progress-bar{background:var(--accent)}
+.xfers li.bad{color:var(--danger)}
+.xfers li.bad progress{display:none}
 .eqbars{display:inline-flex;align-items:flex-end;gap:2px;height:16px}
 .eqbars i{width:3px;background:var(--accent);border-radius:1px;animation:eqb 1s ease-in-out infinite}
 .eqbars i:nth-child(2){animation-delay:-.4s}.eqbars i:nth-child(3){animation-delay:-.7s}
@@ -266,7 +277,6 @@ a.btn{text-decoration:none;color:inherit}
   .np-title{font-size:22px;line-height:1.3}
   .np-artist{margin-top:2px;line-height:1.4}
   .times{margin-top:-10px}
-  .bar{margin:16px 0 10px}
   .controls{margin-top:2px}
   .reactions{margin-top:12px;padding:4px}
   .listen-state{margin-top:2px}

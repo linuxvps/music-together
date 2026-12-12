@@ -5,8 +5,9 @@ export const MAX_LISTENERS = 10;
 export const HOST_GRACE_MS = 60_000;
 const MAX_CHAT = 500;
 const REACTIONS = new Set(['❤️', '🔥', '😍', '🎶', '😂']);
-const CACHED_KINDS = new Set(['track', 'pos']);
-const RATE = { burst: 5, perSec: 5 }; // chat/react token bucket
+const CACHED_KINDS = new Set(['track', 'pos', 'queue']);
+const RATE = { burst: 5, perSec: 5 }; // token bucket: one for chat/react, one for control
+const CONTROLS = new Set(['toggle', 'next', 'prev', 'play', 'seek']);
 
 const newRoomId = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
 const cleanName = (n) => String(n ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 24) || 'Guest';
@@ -35,6 +36,7 @@ export class RoomHub {
       case 'broadcast': return this.#broadcast(client, msg);
       case 'chat': return this.#chat(client, msg);
       case 'react': return this.#react(client, msg);
+      case 'control': return this.#control(client, msg);
       case 'leave': return this.disconnect(client);
       default: client.send({ t: 'error', code: 'bad-type' });
     }
@@ -119,9 +121,21 @@ export class RoomHub {
     this.#toAll(room, { t: 'react', from: client.id, name: client.name, emoji });
   }
 
-  #allow(client) {
+  /** Listener -> host playback command; the host validates and applies it. */
+  #control(client, { data }) {
+    const room = this.rooms.get(client.room);
+    if (!room?.host || client.role !== 'listener' || !CONTROLS.has(data?.a)) return;
+    // Relay only known fields, so the host never gets junk of arbitrary shape or size.
+    const clean = { a: data.a };
+    if (typeof data.id === 'string' && data.id.length <= 64) clean.id = data.id;
+    if (Number.isFinite(data.t)) clean.t = data.t;
+    if (!this.#allow(client, 'ctlBucket')) return;
+    room.host.send({ t: 'control', from: client.id, name: client.name, data: clean });
+  }
+
+  #allow(client, key = 'bucket') {
     const now = this.now();
-    const b = (client.bucket ??= { tokens: RATE.burst, at: now });
+    const b = (client[key] ??= { tokens: RATE.burst, at: now });
     b.tokens = Math.min(RATE.burst, b.tokens + ((now - b.at) / 1000) * RATE.perSec);
     b.at = now;
     if (b.tokens < 1) return false;
