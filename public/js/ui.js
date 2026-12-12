@@ -57,10 +57,9 @@ export function mirrorPeople() {
   $('peopleCard').replaceChildren(...rows);
 }
 
+export const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 /* iPhone/iPad: websites only see the Files app, never the Apple Music library. */
-if (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
-  document.querySelectorAll('.ios-hint').forEach((el) => show(el));
-}
+if (isIOS) document.querySelectorAll('.ios-hint').forEach((el) => show(el));
 
 let toastTimer;
 /** toast('text') or toast('text', {action:'Undo', onAction, ms}) */

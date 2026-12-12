@@ -2,7 +2,8 @@
 title: 'Keep playing: no auto-lock while the app is open, recover after a manual lock'
 type: 'bugfix'
 created: '2026-12-12'
-status: 'ready-for-dev'
+baseline_revision: 'ea2182b2c59878477850ae27aad44b5ab7e82180'
+status: 'done'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:
@@ -87,3 +88,8 @@ deferred: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+## Auto Run Result
+
+- Keep-awake module (Wake Lock, or a NoSleep video fallback over HTTP), a toggle in the People card, recovery when the screen comes back, iOS tip, mp4/webm served. npm test 37/37, e2e 77/77.
+- Review: folded into spec-server-synced-playback. That story replaces the WebRTC recovery paths reviewed here, so a separate four-layer pass on soon-deleted code was skipped on purpose. keepawake.js is reviewed there.

@@ -177,6 +177,10 @@
 
     <!-- cards under the player: previews of the queue, chat and people; "see all" opens the sheet -->
     <div id="cards" class="cards">
+      <div id="iosLockTip" class="tip hide" role="note">
+        <p class="small">Keep Ba Ham open — iPhone pauses music when the screen is locked.</p>
+        <button class="icon" type="button" aria-label="Dismiss tip"><svg class="i sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
       <section class="card" aria-labelledby="upTitle">
         <header><h2 id="upTitle">Up next <span id="upCount" class="muted small num"></span></h2>
           <button class="link" type="button" data-sheet="queueSheet" aria-controls="queueSheet" aria-expanded="false">See queue</button></header>
@@ -202,6 +206,7 @@
           <button class="link" type="button" data-sheet="peopleSheet" aria-controls="peopleSheet" aria-expanded="false">See all</button></header>
         <ul id="peopleCard" class="qlist"></ul>
         <button class="primary compact host-only" type="button" data-invite><svg class="i sm" aria-hidden="true"><use href="#i-link"/></svg>Invite</button>
+        <label class="switch"><input id="keepAwake" type="checkbox" role="switch" checked>Keep screen on</label>
       </section>
     </div>
 

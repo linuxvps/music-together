@@ -7,6 +7,7 @@ import { startVisualizer } from './visualizer.js';
 import { setupSocial } from './social.js';
 import { countsAsPlayed } from './format.js';
 import { receiveFiles, isAudio } from './files.js';
+import * as keepAwake from './keepawake.js';
 
 const EQ_FREQS = [60, 230, 910, 3600, 14000];
 const EQ_LABELS = ['60', '230', '910', '3.6k', '14k'];
@@ -24,6 +25,7 @@ export async function startHost(name) {
   document.body.classList.add('host');
   $('room').classList.add('host');
   show('room');
+  keepAwake.enable(); // still inside the create click
 
   /* ---------- audio graph: <audio> → EQ → analyser → {listeners, speakers} ---------- */
   if (navigator.audioSession) navigator.audioSession.type = 'playback'; // iOS: don't obey the silent switch
@@ -107,7 +109,7 @@ export async function startHost(name) {
     if (m.code === 'bad-host-key') { session.del('baham.host'); saved = {}; sig.send({ t: 'create', name }); }
   });
   sig.on('closed', (m) => {
-    if (m.reason === 'replaced') { setStatus('This room is open on another page', 'bad'); sig.close(); }
+    if (m.reason === 'replaced') { setStatus('This room is open on another page', 'bad'); keepAwake.disable(); sig.close(); }
   });
   sig.on('peer-joined', (m) => { social.system(`${iso(m.name)} joined`); toast(`${iso(m.name)} joined`); addPeer(m.peerId, m.name); });
   sig.on('peer-left', (m) => {
@@ -419,17 +421,21 @@ export async function startHost(name) {
   function togglePlay() {
     if (!current) { const o = order(); if (o.length) playTrack(o[0]); else $('fileInput').click(); return; }
     ctx.resume();
-    if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+    if (audio.paused) audio.play().catch(() => {}); else { resumeOnReturn = false; audio.pause(); }
   }
 
-  /* keep the screen on while playing (only works on https / localhost) */
-  let wakeLock = null;
-  const wake = async (on) => {
-    if (!('wakeLock' in navigator)) return;
-    try { if (on && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.onrelease = () => { wakeLock = null; }; } else if (!on) await wakeLock?.release(); }
-    catch { /* not allowed */ }
-  };
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !audio.paused) wake(true); });
+  /* back from a lock or the background: resume what the OS stopped, re-offer listeners whose connection failed */
+  let resumeOnReturn = false; // cleared by a deliberate pause while hidden (lock-screen controls, a listener, the sleep timer)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { resumeOnReturn = !audio.paused; return; }
+    ctx.resume();
+    const failed = [...peers].filter(([, p]) => p.pc?.connectionState === 'failed');
+    const resume = resumeOnReturn && audio.paused && !audio.ended && !finished && !!current;
+    if (!resume && !failed.length) return;
+    toast('Back — reconnecting audio…');
+    if (resume) audio.play().catch(() => {});
+    for (const [id, p] of failed) addPeer(id, p.name, 0);
+  });
 
   function setPlayingUi(playing) {
     $('stage').classList.toggle('paused', !playing && !!current);
@@ -445,8 +451,8 @@ export async function startHost(name) {
     if (repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
     next(true);
   });
-  audio.addEventListener('play', () => { setPlayingUi(true); wake(true); broadcastPos(); });
-  audio.addEventListener('pause', () => { setPlayingUi(false); wake(false); broadcastPos(); });
+  audio.addEventListener('play', () => { setPlayingUi(true); broadcastPos(); });
+  audio.addEventListener('pause', () => { setPlayingUi(false); broadcastPos(); });
   audio.addEventListener('seeked', broadcastPos);
   audio.addEventListener('loadedmetadata', () => {
     $('tDur').textContent = fmtTime(audio.duration);
@@ -612,7 +618,7 @@ export async function startHost(name) {
   function setSleep(v) {
     clearTimeout(sleepTimer);
     sleepAtEnd = v === 'end';
-    if (v && v !== 'end') sleepTimer = setTimeout(() => { audio.pause(); setSleep(''); toast('Good night 🌙'); }, Number(v) * 60_000);
+    if (v && v !== 'end') sleepTimer = setTimeout(() => { resumeOnReturn = false; audio.pause(); setSleep(''); toast('Good night 🌙'); }, Number(v) * 60_000);
     sleepBtns.forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === v));
   }
   setSleep('');

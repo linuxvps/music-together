@@ -4,6 +4,7 @@ import { iceConfig, tuneSdp, serial, reportState } from './rtc.js';
 import { startVisualizer } from './visualizer.js';
 import { setupSocial } from './social.js';
 import { sendFile, isAudio, MAX_FILE } from './files.js';
+import * as keepAwake from './keepawake.js';
 
 const MAX_RESTARTS = 3;
 const REJOIN_MS = 120_000;
@@ -13,6 +14,7 @@ export async function startListener(roomId, name, hostHint = '') {
   document.body.classList.add('listener');
   $('room').classList.add('listener');
   show('room');
+  keepAwake.enable(); // still inside the join click
 
   // Unlock audio while we're still inside the click handler.
   const audio = new Audio();
@@ -123,6 +125,18 @@ export async function startListener(roomId, name, hostHint = '') {
   }
   $('tapToStart').onclick = () => { play(); show('tapToStart', false); };
 
+  /* Back from a lock or the background: the OS may have paused the audio or dropped the connection. */
+  const broken = () => !pc || ['failed', 'disconnected', 'closed'].includes(pc.connectionState);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || dead) return;
+    ctx.resume();
+    if (!hasTrack || !hostOnline || (!audio.paused && !broken())) return;
+    toast('Back — reconnecting audio…');
+    play();
+    // A pc that is still connecting is left alone, so a restart never races a rejoin that's already under way.
+    setTimeout(() => { if (!dead && hostOnline && broken()) { audioOk = false; restarts = 0; retry(); } }, 3000);
+  });
+
   sig.on('joined', (m) => {
     joinedOnce = true;
     rejoinUntil = 0;
@@ -153,6 +167,7 @@ export async function startListener(roomId, name, hostHint = '') {
       return;
     }
     dead = true;
+    keepAwake.disable();
     setStatus(kind === 'full' ? 'Room is full' : 'Room is closed', 'bad');
     stage(kind);
     sig.close();
@@ -183,6 +198,7 @@ export async function startListener(roomId, name, hostHint = '') {
   sig.on('host-back', () => { hostOnline = true; toast(`${iso(hostName)} is back`); status(); refresh(); });
   sig.on('closed', () => {
     dead = true;
+    keepAwake.disable();
     setStatus('Room ended', 'bad');
     stage('closed');
     pc?.close();
@@ -216,6 +232,7 @@ export async function startListener(roomId, name, hostHint = '') {
     $('stage').classList.toggle('idle', false);
     $('playIcon').setAttribute('href', p.playing ? '#i-pause' : '#i-play');
     $('playBtn').setAttribute('aria-label', p.playing ? 'Pause' : 'Play');
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = p.playing ? 'playing' : 'paused';
     status();
   }
 
@@ -234,6 +251,12 @@ export async function startListener(roomId, name, hostHint = '') {
   $('playBtn').onclick = () => control({ a: 'toggle' });
   $('nextBtn').onclick = () => control({ a: 'next' });
   $('prevBtn').onclick = () => control({ a: 'prev' });
+  // Lock screen / notification controls. Play also restarts local audio the OS paused; only real changes reach the host.
+  if ('mediaSession' in navigator) {
+    const h = { play: () => { play(); if (!pos.playing) control({ a: 'toggle' }); }, pause: () => pos.playing && control({ a: 'toggle' }),
+      nexttrack: () => control({ a: 'next' }), previoustrack: () => control({ a: 'prev' }) };
+    for (const [k, fn] of Object.entries(h)) { try { navigator.mediaSession.setActionHandler(k, fn); } catch { /* unsupported */ } }
+  }
   // Shuffle/repeat are the host's settings; listeners see their state only.
   $('shuffleBtn').disabled = $('repeatBtn').disabled = true;
   const seekTo = () => ($('seek').value / 1000) * (pos.dur || 0);

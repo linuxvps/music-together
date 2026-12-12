@@ -152,6 +152,12 @@ input[type=range]:active::-webkit-slider-thumb{transform:scale(1.3)}
 .chatpeek li{font-size:14px;line-height:1.5;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .chatpeek b{font-weight:700;margin-inline-end:4px}
 .card .composer{padding:0;border:0}
+.switch{display:flex;align-items:center;gap:10px;min-height:44px;margin-top:8px;font-size:14px;cursor:pointer}
+.switch input{width:20px;height:20px;margin:0;accent-color:var(--accent);cursor:pointer}
+.tip{display:flex;align-items:center;gap:8px;padding:4px 4px 4px 16px;border-radius:var(--r-md);background:var(--accent-soft)}
+.tip p{flex:1;min-width:0}
+/* keep-awake video (keepawake.js): must play, so it is never display:none */
+.keepawake{position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none}
 
 /* ---------- sheets ---------- */
 .scrim{position:fixed;inset:0;z-index:20;background:#000a;backdrop-filter:blur(4px);opacity:0;pointer-events:none;transition:opacity var(--t-med)}

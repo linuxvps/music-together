@@ -33,6 +33,14 @@ test('serves the app with security headers', async () => {
   assert.equal((await get('/js/host.js')).headers['content-type'], 'text/javascript; charset=utf-8');
 });
 
+test('serves the keep-awake media with video types', async () => {
+  for (const [f, type] of [['/keepawake.mp4', 'video/mp4'], ['/keepawake.webm', 'video/webm']]) {
+    const r = await get(f);
+    assert.equal(r.status, 200, f);
+    assert.equal(r.headers['content-type'], type, f);
+  }
+});
+
 test('blocks path traversal', async () => {
   for (const p of ['/../package.json', '/%2e%2e/package.json', '/..%5cpackage.json']) {
     const r = await get(p);

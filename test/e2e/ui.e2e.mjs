@@ -46,7 +46,11 @@ function png([r, g, b]) {
 }
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
 const errors = [];
-const trackPcs = () => { const O = window.RTCPeerConnection; window.__pcs = []; window.RTCPeerConnection = function (...a) { const pc = new O(...a); window.__pcs.push(pc); return pc; }; window.RTCPeerConnection.prototype = O.prototype; };
+const trackPcs = () => {
+  const O = window.RTCPeerConnection; window.__pcs = []; window.RTCPeerConnection = function (...a) { const pc = new O(...a); window.__pcs.push(pc); return pc; }; window.RTCPeerConnection.prototype = O.prototype;
+  const A = window.Audio; window.__audios = []; window.Audio = function (...a) { const x = new A(...a); window.__audios.push(x); return x; }; window.Audio.prototype = A.prototype;
+  delete Navigator.prototype.wakeLock; // the site runs on plain HTTP, where there is no Wake Lock: exercise the video fallback
+};
 async function page(w = 390, h = 844, extra = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, ...extra });
   await ctx.addInitScript(trackPcs);
@@ -97,6 +101,9 @@ async function layoutAudit(p, role) {
   await p.setViewportSize({ width: 360, height: 640 });
 }
 const inboundAudio = async () => { const s = await window.__pcs.at(-1).getStats(); let r = {}; s.forEach((x) => { if (x.type === 'inbound-rtp' && x.kind === 'audio') r = { bytes: x.bytesReceived, energy: x.totalAudioEnergy }; }); return r; };
+// Keep-awake is active: the hidden video plays muted (or a wake lock is held).
+const awake = () => import('/js/keepawake.js').then((k) => { const v = document.querySelector('video.keepawake'); return k.isOn() && (!v || (!v.paused && v.muted && v.getAttribute('aria-hidden') === 'true')); });
+const setHidden = (h) => { for (const [k, v] of [['hidden', h], ['visibilityState', h ? 'hidden' : 'visible']]) Object.defineProperty(document, k, { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); };
 const generatedArt = (p) => p.evaluate(() => document.getElementById('cover').src.startsWith('data:image/png') && !!document.documentElement.style.getPropertyValue('--amb'));
 try {
   const host = await page();
@@ -147,6 +154,24 @@ try {
   check(stats.bytes > 5000 && stats.energy > 0, `real audio arrives: ${stats.bytes} bytes, energy ${stats.energy?.toFixed(3)}`);
   await shot(lis, '06-listener-playing');
   await shot(host, '07-host-live');
+
+  // Keep the screen on: (a) both roles start keep-awake from the create/join click.
+  check(await within(host, awake, null, 3000) && await within(lis, awake, null, 3000), 'keep-awake: host and listener each have a muted keep-awake video playing (HTTP, no Wake Lock)');
+  // (c) A lock on the listener: the page hides, the OS pauses the audio and the connection drops; on return it all comes back.
+  const pc0 = await lis.evaluate(() => window.__pcs.length);
+  await lis.evaluate(`(${setHidden})(true); window.__audios[0].pause(); window.__pcs.at(-1).close();`);
+  await lis.waitForTimeout(500);
+  await lis.evaluate(`(${setHidden})(false)`);
+  check(/Back — reconnecting audio/.test(await lis.textContent('#toastText')), 'listener back from a lock: toast "Back — reconnecting audio…"');
+  check(await within(lis, (n) => !window.__audios[0].paused && window.__pcs.length > n && window.__pcs.at(-1).connectionState === 'connected'
+    && /Listening with|paused/.test(document.getElementById('statusText').textContent), pc0, 5000), 'listener back from a lock: audio plays and a new connection is up within 5 s');
+  for (let i = 0; i < 30 && !((await lis.evaluate(inboundAudio)).bytes > 0); i++) await lis.waitForTimeout(100); // stats appear shortly after connect
+  const b1 = (await lis.evaluate(inboundAudio)).bytes;
+  await lis.waitForTimeout(1000);
+  const b2 = (await lis.evaluate(inboundAudio)).bytes;
+  check(b1 > 0 && b2 > b1, `listener back from a lock: real audio bytes increasing (${b1} → ${b2})`);
+  check(await lis.evaluate(() => window.__pcs.slice(0, -1).every((pc) => pc.connectionState === 'closed')), 'listener back from a lock: no duplicate peer connections');
+  check(await within(lis, awake, null, 3000), 'listener back from a lock: keep-awake active again');
 
   // Co-DJ: the listener controls the host's playback and shares a song from her phone.
   // Song 1 back to 0:03 first, so skipping it is never "played" however slow the join was.
@@ -248,8 +273,16 @@ try {
   check(await within(lis, () => document.querySelector('#chatTopBtn .badge').classList.contains('hide'), null, 3000), 'top-bar chat button scrolls to the Chat card, which clears unread');
   for (const [p, n] of [[host, 'host'], [lis, 'listener']]) { const left = await arabicLeft(p, ALLOWED); check(!left.length, `no Persian UI text on ${n} ${left.length ? JSON.stringify(left.slice(0, 5)) : ''}`); }
 
+  // (b) Keep screen on, turned off: released, and the choice survives a reload.
+  await host.click('#keepAwake');
+  check(await host.evaluate(() => import('/js/keepawake.js').then((k) => !k.isOn() && document.querySelector('video.keepawake')?.paused !== false)), 'keep-awake toggle off: released');
   // (c) Played state survives a host reload.
   await host.reload();
+  await host.waitForFunction(() => document.getElementById('inviteLink').value.includes('?r='));
+  await host.waitForTimeout(500);
+  check(await host.evaluate(() => import('/js/keepawake.js').then((k) => !document.getElementById('keepAwake').checked && !k.isOn())), 'keep-awake toggle off: still off after a reload');
+  await host.click('#keepAwake');
+  check(await within(host, awake, null, 3000), 'keep-awake toggle on again: active');
   check(await within(host, () => !!document.querySelector('#queue li.played'), null, 8000), 'played rows survive a host reload');
   await lis.waitForFunction(() => /Listening with|paused/.test(document.getElementById('statusText').textContent), null, { timeout: 15000 });
 
