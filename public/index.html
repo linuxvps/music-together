@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#0F0C14">
+<meta name="description" content="آهنگ‌های گوشیت، همون لحظه تو گوش اون.">
+<title>با هم</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="preload" href="/fonts/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css">
+<script type="module" src="/js/app.js"></script>
+</head>
+<body>
+<!-- Lucide-style icons (ISC) -->
+<svg width="0" height="0" class="sr" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 4l10 8-10 8z"/><path d="M19 5v14"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 20 9 12l10-8z"/><path d="M5 19V5"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="m18 2 4 4-4 4"/><path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/><path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="m18 14 4 4-4 4"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+  <symbol id="i-repeat1" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6M16 9l6 6"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></symbol>
+  <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
+  <symbol id="i-wifioff" viewBox="0 0 24 24"><path d="M12 20h.01M8.5 16.43a5 5 0 0 1 7 0M5 12.86a10 10 0 0 1 5.17-2.69M19 12.86a10 10 0 0 0-2-1.52M2 8.82a15 15 0 0 1 4.18-2.64M22 8.82a15 15 0 0 0-11.29-3.76M2 2l20 20"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></symbol>
+  <symbol id="i-door" viewBox="0 0 24 24"><path d="M13 4h3a2 2 0 0 1 2 2v14M2 20h3M13 20h9M10 12v.01M13 4.56v16.16a1 1 0 0 1-1.24.97L5 20V5.56a2 2 0 0 1 1.51-1.94l4-1A2 2 0 0 1 13 4.56Z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15-6.7L3 8M3 3v5h5M3 12a9 9 0 0 0 15 6.7l3-2.7M21 21v-5h-5"/></symbol>
+</svg>
+
+<!-- ============ LANDING ============ -->
+<main id="landing" class="intro">
+  <div class="hero">
+    <div class="logo"><svg class="i" aria-hidden="true"><use href="#i-headphones"/></svg></div>
+    <h1>با هم</h1>
+    <p class="muted">آهنگ‌های گوشیت، همون لحظه تو گوش اون.</p>
+  </div>
+  <form id="createForm">
+    <label class="field">اسمت
+      <input id="hostName" maxlength="24" autocomplete="nickname" placeholder="مثلاً نیما" required enterkeyhint="go" dir="auto">
+    </label>
+    <button class="primary block" type="submit">اتاقمون رو بساز</button>
+  </form>
+  <ol class="steps">
+    <li><span class="dotn">۱</span>لینک اتاق رو براش بفرست</li>
+    <li><span class="dotn">۲</span>اون فقط لینک رو باز می‌کنه؛ نصب و ثبت‌نام لازم نیست</li>
+    <li><span class="dotn">۳</span>آهنگ انتخاب کن و با هم گوش بدین</li>
+  </ol>
+</main>
+
+<!-- ============ JOIN ============ -->
+<main id="join" class="intro hide">
+  <div class="hero">
+    <div class="logo"><svg class="i" aria-hidden="true"><use href="#i-heart"/></svg></div>
+    <h1 id="joinTitle">دعوتت کردن</h1>
+    <p class="muted">که همین الان با هم آهنگ گوش بدین.</p>
+  </div>
+  <form id="joinForm">
+    <label class="field">اسمت
+      <input id="listenerName" maxlength="24" autocomplete="nickname" placeholder="اسمت چیه؟" required enterkeyhint="go" dir="auto">
+    </label>
+    <button class="primary block" type="submit"><svg class="i" aria-hidden="true"><use href="#i-headphones"/></svg>بریم</button>
+  </form>
+</main>
+
+<!-- ============ ROOM ============ -->
+<div id="room" class="room hide">
+  <header class="topbar">
+    <div class="status-wrap">
+      <button id="statusPill" class="pill status" type="button" aria-haspopup="dialog" aria-controls="peopleSheet">
+        <span id="statusDot" class="dot" aria-hidden="true"></span>
+        <span id="statusText" class="txt" role="status">در حال اتصال…</span>
+      </button>
+    </div>
+    <button id="settingsBtn" class="icon host-only" type="button" aria-label="تنظیمات پخش" aria-haspopup="dialog" aria-controls="settingsSheet"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg></button>
+    <button id="inviteBtn" class="invite-btn host-only" type="button" aria-haspopup="dialog" aria-controls="inviteSheet"><svg class="i sm" aria-hidden="true"><use href="#i-link"/></svg>دعوت</button>
+  </header>
+
+  <div class="grid">
+    <!-- queue (host) -->
+    <section id="queueSheet" class="sheet panelize host-only" role="dialog" aria-labelledby="queueTitle">
+      <div class="grab" aria-hidden="true"></div>
+      <header>
+        <h2 id="queueTitle">صف پخش <span id="qCount" class="muted small num"></span></h2>
+        <label class="primary btn compact">
+          <svg class="i sm" aria-hidden="true"><use href="#i-plus"/></svg>آهنگ
+          <input id="fileInput" class="sr" type="file" accept="audio/*,.mp3,.m4a,.aac,.flac,.ogg,.opus,.wav" multiple>
+        </label>
+        <button class="icon close" type="button" data-close aria-label="بستن"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="body">
+        <div id="qTools" class="qtools hide">
+          <input id="qSearch" class="input" type="search" placeholder="جستجو در صف…" aria-label="جستجو در صف" dir="auto">
+          <button id="qClear" class="icon" type="button" aria-label="پاک کردن کل صف"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>
+        </div>
+        <ol id="queue" class="qlist" aria-label="آهنگ‌های صف"></ol>
+        <div id="qEmpty" class="empty">
+          <svg class="i xl" aria-hidden="true"><use href="#i-music"/></svg>
+          <p>هنوز آهنگی اضافه نکردی.<br>از گوشیت انتخاب کن، یا فایل‌ها رو بکش اینجا.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- player -->
+    <main id="stage" class="stage idle">
+      <div id="banner" class="banner host-only hide">
+        <svg class="i sm" aria-hidden="true"><use href="#i-heart"/></svg>
+        <span class="txt">هنوز تنهایی. لینک رو براش بفرست.</span>
+        <button class="primary compact" type="button" data-invite>بفرست</button>
+      </div>
+
+      <div id="panel" class="panel hide">
+        <div id="panelArt" class="art"><svg class="i xl" aria-hidden="true"><use id="panelIcon" href="#i-music"/></svg></div>
+        <h2 id="panelTitle"></h2>
+        <p id="panelText"></p>
+        <div id="panelActions" class="actions"></div>
+      </div>
+
+      <div id="np">
+        <div class="cover"><svg class="i xl" aria-hidden="true"><use href="#i-music"/></svg><img id="cover" alt=""></div>
+        <div class="np-meta">
+          <div id="title" class="np-title" dir="auto">—</div>
+          <div id="artist" class="np-artist" dir="auto"></div>
+        </div>
+        <canvas id="viz" height="32" aria-hidden="true"></canvas>
+
+        <div class="progress host-only">
+          <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="جای آهنگ">
+          <div class="times ltr num"><span id="tCur">۰:۰۰</span><span id="tDur">۰:۰۰</span></div>
+        </div>
+        <div class="progress listener-only">
+          <div class="bar" aria-hidden="true"><i id="lBar"></i></div>
+          <div class="times ltr num"><span id="lCur">۰:۰۰</span><span id="lDur">۰:۰۰</span></div>
+        </div>
+
+        <div class="controls host-only">
+          <button id="shuffleBtn" class="icon small-btn" type="button" aria-label="پخش تصادفی" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-shuffle"/></svg></button>
+          <button id="prevBtn" class="icon" type="button" aria-label="آهنگ قبلی"><svg class="i lg" aria-hidden="true"><use href="#i-prev"/></svg></button>
+          <button id="playBtn" class="icon play" type="button" aria-label="پخش"><svg class="i" aria-hidden="true"><use id="playIcon" href="#i-play"/></svg></button>
+          <button id="nextBtn" class="icon" type="button" aria-label="آهنگ بعدی"><svg class="i lg" aria-hidden="true"><use href="#i-next"/></svg></button>
+          <button id="repeatBtn" class="icon small-btn" type="button" aria-label="تکرار: خاموش" aria-pressed="false"><svg class="i" aria-hidden="true"><use id="repeatIcon" href="#i-repeat"/></svg></button>
+        </div>
+
+        <div id="listenState" class="listen-state listener-only" aria-live="polite"></div>
+        <div id="lVolRow" class="vol listener-only">
+          <button id="lMute" class="icon" type="button" aria-label="بی‌صدا"><svg class="i" aria-hidden="true"><use id="lMuteIcon" href="#i-vol"/></svg></button>
+          <input id="lVolume" type="range" min="0" max="1" step="0.01" value="1" aria-label="بلندی صدا">
+        </div>
+
+        <div class="reactions" role="group" aria-label="واکنش">
+          <button type="button" data-emoji="❤️" aria-label="قلب">❤️</button>
+          <button type="button" data-emoji="🔥" aria-label="آتیش">🔥</button>
+          <button type="button" data-emoji="😍" aria-label="عاشقشم">😍</button>
+          <button type="button" data-emoji="🎶" aria-label="نت موسیقی">🎶</button>
+          <button type="button" data-emoji="😂" aria-label="خنده">😂</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- chat -->
+    <section id="chatSheet" class="sheet panelize" role="dialog" aria-labelledby="chatTitle">
+      <div class="grab" aria-hidden="true"></div>
+      <header>
+        <h2 id="chatTitle">گفتگو</h2>
+        <button class="icon close" type="button" data-close aria-label="بستن"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="body" id="chatBody">
+        <div id="chatEmpty" class="chat-empty"><svg class="i lg" aria-hidden="true"><use href="#i-heart"/></svg>هنوز پیامی نیست. یه چیزی بگو…</div>
+        <ul id="chatLog" class="chatlog" role="log" aria-live="polite" aria-label="پیام‌ها"></ul>
+      </div>
+      <form id="chatForm" class="composer">
+        <input id="chatInput" class="input" maxlength="500" autocomplete="off" placeholder="یه چیزی بگو…" aria-label="پیام" enterkeyhint="send" dir="auto">
+        <button class="send" type="submit" aria-label="فرستادن"><svg class="i flip" aria-hidden="true"><use href="#i-send"/></svg></button>
+      </form>
+    </section>
+  </div>
+
+  <nav class="bottombar" aria-label="بخش‌ها">
+    <button class="tab panel-tab host-only" type="button" data-sheet="queueSheet" aria-controls="queueSheet" aria-expanded="false">
+      <svg class="i" aria-hidden="true"><use href="#i-queue"/></svg>صف پخش
+    </button>
+    <button class="tab panel-tab host-only" type="button" data-sheet="chatSheet" aria-controls="chatSheet" aria-expanded="false">
+      <svg class="i" aria-hidden="true"><use href="#i-chat"/></svg>گفتگو<span class="badge hide" data-unread></span>
+    </button>
+    <button id="peek" class="btn peek listener-only" type="button" data-sheet="chatSheet" aria-controls="chatSheet" aria-expanded="false">
+      <svg class="i sm" aria-hidden="true"><use href="#i-chat"/></svg><span id="peekText" class="txt" dir="auto">یه چیزی بگو…</span><span class="badge hide" data-unread></span>
+    </button>
+  </nav>
+</div>
+
+<!-- settings (host) -->
+<section id="settingsSheet" class="sheet" role="dialog" aria-labelledby="setTitle">
+  <div class="grab" aria-hidden="true"></div>
+  <header><h2 id="setTitle">تنظیمات پخش</h2><button class="icon close" type="button" data-close aria-label="بستن"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></header>
+  <div class="body">
+    <div class="setting">
+      <h3>صدای گوشی خودت</h3>
+      <div class="vol">
+        <button id="muteBtn" class="icon" type="button" aria-label="بی‌صدا"><svg class="i" aria-hidden="true"><use id="muteIcon" href="#i-vol"/></svg></button>
+        <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="بلندی صدای گوشی خودت">
+      </div>
+      <p class="muted small">روی صدایی که اون می‌شنوه اثری نداره.</p>
+    </div>
+    <div class="setting">
+      <h3>اکولایزر</h3>
+      <div id="eqPresets" class="seg" role="group" aria-label="حالت اکولایزر"></div>
+      <div id="eqBands" class="eqbands"></div>
+    </div>
+    <div class="setting">
+      <h3><svg class="i sm" aria-hidden="true"><use href="#i-moon"/></svg>تایمر خواب</h3>
+      <div id="sleepSeg" class="seg" role="group" aria-label="تایمر خواب"></div>
+    </div>
+  </div>
+</section>
+
+<!-- invite (host) -->
+<section id="inviteSheet" class="sheet" role="dialog" aria-labelledby="invTitle">
+  <div class="grab" aria-hidden="true"></div>
+  <header><h2 id="invTitle">دعوتش کن</h2><button class="icon close" type="button" data-close aria-label="بستن"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></header>
+  <div class="body">
+    <p class="muted small mb">این لینک رو بفرست. با باز کردنش مستقیم میاد پیشت.</p>
+    <div class="linkbox">
+      <input id="inviteLink" class="input" readonly aria-label="لینک دعوت">
+      <button id="copyBtn" class="secondary" type="button"><svg class="i sm" aria-hidden="true"><use href="#i-copy"/></svg>کپی</button>
+    </div>
+    <div class="share-row">
+      <a id="tgShare" class="btn secondary" target="_blank" rel="noopener">تلگرام</a>
+      <a id="waShare" class="btn secondary" target="_blank" rel="noopener">واتس‌اپ</a>
+    </div>
+    <button id="nativeShare" class="primary block mt hide" type="button"><svg class="i sm" aria-hidden="true"><use href="#i-share"/></svg>اشتراک‌گذاری…</button>
+  </div>
+</section>
+
+<!-- people -->
+<section id="peopleSheet" class="sheet" role="dialog" aria-labelledby="pplTitle">
+  <div class="grab" aria-hidden="true"></div>
+  <header><h2 id="pplTitle">کی اینجاست</h2><button class="icon close" type="button" data-close aria-label="بستن"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></header>
+  <div class="body"><ul id="peopleList" class="qlist"></ul></div>
+</section>
+
+<div id="scrim" class="scrim" aria-hidden="true"></div>
+<div id="tapToStart" class="overlay hide"><button class="primary" type="button"><svg class="i" aria-hidden="true"><use href="#i-vol"/></svg>بزن تا صدا بیاد</button></div>
+<div id="dropZone" class="overlay hide" aria-hidden="true"><div class="dropmsg"><svg class="i xl" aria-hidden="true"><use href="#i-music"/></svg>آهنگ‌ها رو اینجا رها کن</div></div>
+<div id="floaters" aria-hidden="true"></div>
+<div id="toast" class="toast" role="status"><span id="toastText"></span><button id="toastAct" class="act hide" type="button"></button></div>
+</body>
+</html>

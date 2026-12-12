@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ba ham gosh bedim</title>
+<style>
+  :root{--bg:#14111a;--card:#1f1a29;--fg:#f3eefc;--mut:#a79fb8;--acc:#e0568b;--ok:#4cc38a;--bad:#e5534b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;padding:16px;max-width:560px;margin:auto}
+  h1{font-size:1.4rem;margin:.5rem 0 1rem}
+  .card{background:var(--card);border-radius:14px;padding:16px;margin-bottom:14px}
+  button,label.btn{display:inline-block;background:var(--acc);color:#fff;border:0;border-radius:10px;padding:12px 16px;font-size:1rem;cursor:pointer;margin:4px 4px 4px 0}
+  button.sec{background:#3a3248}
+  button:disabled{opacity:.4}
+  textarea{width:100%;height:90px;background:#0e0c12;color:var(--fg);border:1px solid #3a3248;border-radius:10px;padding:8px;font:12px monospace;word-break:break-all}
+  .mut{color:var(--mut);font-size:.9rem}
+  .hide{display:none}
+  #status{font-weight:600}
+  .ok{color:var(--ok)} .bad{color:var(--bad)}
+  ol{padding-left:20px;margin:0}
+  li{padding:6px 4px;border-radius:8px;cursor:pointer}
+  li.on{background:#3a3248;color:var(--acc)}
+  audio{width:100%;margin-top:8px}
+  #now{font-size:1.1rem;margin:6px 0}
+</style>
+</head>
+<body>
+<h1>🎧 Ba ham gosh bedim</h1>
+<div class="card">Vaz'iat: <span id="status" class="mut">vasl nist</span></div>
+
+<!-- step 0: choose role -->
+<div id="role" class="card">
+  <p>Kodoom-eti?</p>
+  <button id="beHost">🎵 Man music pakhsh mikonam</button>
+  <button id="beListener" class="sec">🎧 Man gosh midam</button>
+</div>
+
+<!-- host signaling -->
+<div id="hostSig" class="card hide">
+  <p><b>1.</b> In code ro copy kon, befrest baraye oon (Telegram/Bale…):</p>
+  <textarea id="offerOut" readonly placeholder="dar hal-e sakht-e code…"></textarea>
+  <button id="copyOffer" class="sec">Copy</button>
+  <p><b>2.</b> Code-i ke oon barat ferestad ro inja paste kon:</p>
+  <textarea id="answerIn"></textarea>
+  <button id="connect">Vasl sho</button>
+</div>
+
+<!-- listener signaling -->
+<div id="listenSig" class="card hide">
+  <p><b>1.</b> Code-i ke barat ferestad ro inja paste kon:</p>
+  <textarea id="offerIn"></textarea>
+  <button id="makeAnswer">Sakht-e javab</button>
+  <div id="answerBox" class="hide">
+    <p><b>2.</b> In code ro copy kon, befrest baraye oon:</p>
+    <textarea id="answerOut" readonly></textarea>
+    <button id="copyAnswer" class="sec">Copy</button>
+  </div>
+</div>
+
+<!-- host player -->
+<div id="hostPlayer" class="card hide">
+  <label class="btn">➕ Entekhab-e ahang<input id="files" type="file" accept="audio/*" multiple hidden></label>
+  <div id="now" class="mut">hanooz ahangi entekhab nashode</div>
+  <audio id="hostAudio" controls></audio>
+  <button id="prev" class="sec">⏮</button><button id="next" class="sec">⏭</button>
+  <ol id="list"></ol>
+</div>
+
+<!-- listener player -->
+<div id="listenPlayer" class="card hide">
+  <div id="nowL" class="mut">montazer-e ahang…</div>
+  <audio id="remoteAudio" autoplay></audio>
+  <button id="unmute" class="hide">▶️ Bezan ke seda biad</button>
+</div>
+
+<p class="mut">Nokte: age vasl nashod, ehtemalan internet-e yeki az shoma (ma'mulan data-ye mobile) P2P ro block mikone; ba Wi-Fi emtehan konid.</p>
+
+<script>
+const $ = id => document.getElementById(id);
+const show = (id, on=true) => $(id).classList.toggle('hide', !on);
+const ICE = [{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']},{urls:'stun:stun.cloudflare.com:3478'}];
+let pc, dc;
+
+function setStatus(t, cls=''){ $('status').textContent=t; $('status').className=cls; }
+
+// Opus defaults to low-bitrate mono voice; ask for stereo high-bitrate music.
+function tuneSdp(sdp){
+  const m = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
+  if(!m) return sdp;
+  return sdp.replace(new RegExp(`a=fmtp:${m[1]} (.*)`), (l, p) =>
+    `a=fmtp:${m[1]} ${p.replace(/;?(stereo|sprop-stereo|maxaveragebitrate|usedtx)=\d+/g,'')};stereo=1;sprop-stereo=1;maxaveragebitrate=256000;usedtx=0`);
+}
+
+// Pack SDP into a short copy-pasteable code (deflate + base64).
+async function pack(desc){
+  const bytes = new TextEncoder().encode(JSON.stringify({t:desc.type,s:desc.sdp}));
+  const z = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+  return btoa(String.fromCharCode(...new Uint8Array(z)));
+}
+async function unpack(code){
+  const bin = Uint8Array.from(atob(code.trim()), c=>c.charCodeAt(0));
+  const txt = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  const o = JSON.parse(txt); return {type:o.t, sdp:o.s};
+}
+
+function waitIce(){
+  return new Promise(res => {
+    if(pc.iceGatheringState==='complete') return res();
+    const done = () => { if(pc.iceGatheringState==='complete') res(); };
+    pc.addEventListener('icegatheringstatechange', done);
+    setTimeout(res, 4000); // don't hang if a STUN server is unreachable
+  });
+}
+
+function newPc(){
+  pc = new RTCPeerConnection({iceServers:ICE});
+  pc.onconnectionstatechange = () => {
+    const s = pc.connectionState;
+    if(s==='connected'){ setStatus('vasl shod 💞','ok'); show('hostSig',false); show('listenSig',false); }
+    else if(s==='failed'){ setStatus('vasl nashod — safhe ro refresh kon o dobare emtehan kon','bad'); }
+    else if(s==='disconnected'){ setStatus('ertebat ghat shod…','bad'); }
+    else setStatus(s);
+  };
+}
+
+const copy = id => { $(id).select(); navigator.clipboard?.writeText($(id).value); };
+$('copyOffer').onclick = () => copy('offerOut');
+$('copyAnswer').onclick = () => copy('answerOut');
+
+/* ---------------- HOST ---------------- */
+let ctx, tracks=[], idx=-1;
+$('beHost').onclick = async () => {
+  show('role',false); show('hostSig'); show('hostPlayer');
+  ctx = new (window.AudioContext||window.webkitAudioContext)();
+  const src = ctx.createMediaElementSource($('hostAudio'));
+  const dest = ctx.createMediaStreamDestination();
+  src.connect(dest); src.connect(ctx.destination);   // send to her + hear it yourself
+
+  newPc();
+  dest.stream.getTracks().forEach(t => pc.addTrack(t, dest.stream));
+  dc = pc.createDataChannel('meta');
+  dc.onopen = sendTitle;
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription({type:'offer', sdp:tuneSdp(offer.sdp)});
+  await waitIce();
+  $('offerOut').value = await pack(pc.localDescription);
+};
+$('connect').onclick = async () => {
+  try { await pc.setRemoteDescription(await unpack($('answerIn').value)); setStatus('dar hal-e vasl shodan…'); }
+  catch(e){ setStatus('code eshtebah-e','bad'); }
+};
+
+function sendTitle(){
+  if(dc?.readyState==='open') dc.send(JSON.stringify({title: tracks[idx]?.name || '', playing: !$('hostAudio').paused}));
+}
+function play(i){
+  if(i<0 || i>=tracks.length) return;
+  idx=i; ctx.resume();
+  const a=$('hostAudio'); URL.revokeObjectURL(a.src);
+  a.src = URL.createObjectURL(tracks[i]); a.play();
+  $('now').textContent='▶ '+tracks[i].name;
+  [...$('list').children].forEach((li,j)=>li.classList.toggle('on', j===i));
+  sendTitle();
+}
+$('files').onchange = e => {
+  const start = tracks.length;
+  for(const f of e.target.files){
+    tracks.push(f);
+    const li=document.createElement('li'); li.textContent=f.name.replace(/\.[^.]+$/,'');
+    const n=tracks.length-1; li.onclick=()=>play(n); $('list').append(li);
+  }
+  if(idx<0) play(start);
+};
+$('hostAudio').onended = () => play(idx+1);
+$('hostAudio').onplay = $('hostAudio').onpause = sendTitle;
+$('next').onclick = () => play(idx+1);
+$('prev').onclick = () => play(idx-1);
+
+/* ---------------- LISTENER ---------------- */
+$('beListener').onclick = () => { show('role',false); show('listenSig'); show('listenPlayer'); };
+$('makeAnswer').onclick = async () => {
+  newPc();
+  pc.ontrack = e => {
+    const a=$('remoteAudio'); a.srcObject=e.streams[0];
+    a.play().catch(()=>show('unmute'));   // browsers may block autoplay until a tap
+  };
+  pc.ondatachannel = e => e.channel.onmessage = m => {
+    const d=JSON.parse(m.data);
+    $('nowL').textContent = d.title ? (d.playing?'▶ ':'⏸ ')+d.title.replace(/\.[^.]+$/,'') : 'montazer-e ahang…';
+  };
+  try { await pc.setRemoteDescription(await unpack($('offerIn').value)); }
+  catch(e){ return setStatus('code eshtebah-e','bad'); }
+  const ans = await pc.createAnswer();
+  await pc.setLocalDescription({type:'answer', sdp:tuneSdp(ans.sdp)});
+  await waitIce();
+  $('answerOut').value = await pack(pc.localDescription);
+  show('answerBox');
+};
+$('unmute').onclick = () => { $('remoteAudio').play(); show('unmute',false); };
+</script>
+</body>
+</html>
