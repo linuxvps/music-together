@@ -1,13 +1,16 @@
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { extname, join, normalize } from 'node:path';
+import { readFile, rm, stat } from 'node:fs/promises';
+import { createReadStream, createWriteStream, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { randomBytes } from 'node:crypto';
+import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { RoomHub } from './rooms.js';
-import { iceServers } from './ice.js';
+import { RoomHub, ROOM_ID, MAX_FILE } from './rooms.js';
 
 const PORT = Number(process.env.PORT) || 8080;
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url)); // ends with a separator
+const DATA_DIR = resolve(process.env.DATA_DIR || 'data');
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -20,12 +23,81 @@ const HEADERS = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; style-src 'self'; font-src 'self'; script-src 'self'",
 };
 
+// Startup wipe: rooms live in memory, so files left by a previous run belong to nobody.
+// Only room-shaped folders are removed, so a mistyped DATA_DIR can never wipe anything else.
+mkdirSync(DATA_DIR, { recursive: true });
+for (const d of readdirSync(DATA_DIR)) if (ROOM_ID.test(d)) rmSync(join(DATA_DIR, d), { recursive: true, force: true });
+
+const hub = new RoomHub({
+  idleMs: Number(process.env.ROOM_IDLE_MS) || undefined, // tests only; default 10 min
+  onDelete: (room, file) => rm(join(DATA_DIR, room, file || ''), { recursive: true, force: true }).catch(() => {}),
+});
+
+const reply = (res, status, body = '', headers = {}) => {
+  res.writeHead(status, { ...HEADERS, 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8', ...headers });
+  res.end(body);
+};
+
+/** PUT /api/rooms/:room/tracks?t= (upload, returns {id}) and GET /api/rooms/:room/tracks/:id?t= (Range-capable). */
+async function tracks(req, res, roomId, fileId, token) {
+  // A refused upload leaves its body unread: close the connection so it isn't parsed as the next request.
+  if (req.method === 'PUT') res.shouldKeepAlive = false;
+  const room = hub.rooms.get(roomId);
+  if (!room) return reply(res, 404, 'This room has ended');
+  if (!room.tokens.has(token)) return reply(res, 403, 'Not a member of this room');
+  if (req.method === 'PUT' && fileId === undefined) return upload(req, res, room);
+  if ((req.method === 'GET' || req.method === 'HEAD') && fileId !== undefined) return download(req, res, room, fileId);
+  reply(res, 405);
+}
+
+async function upload(req, res, room) {
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (!/^audio\/[\w.+-]+$/.test(type)) return reply(res, 415, 'Only audio files can be added');
+  const len = Number(req.headers['content-length']);
+  if (!Number.isInteger(len) || len <= 0) return reply(res, 411, 'Length required');
+  if (len > MAX_FILE) return reply(res, 413, 'Too big. The limit is 60 MB.');
+  if (!hub.reserve(room, len)) return reply(res, 507, 'The room is full (1 GB of songs)');
+  const id = randomBytes(8).toString('hex'), dir = join(DATA_DIR, room.id), path = join(dir, id);
+  try {
+    mkdirSync(dir, { recursive: true });
+    await pipeline(req, createWriteStream(path));
+    if ((await stat(path)).size !== len) throw new Error('short upload');
+    if (hub.rooms.get(room.id) !== room) throw new Error('room gone');
+  } catch {
+    hub.release(room, len);
+    await rm(path, { force: true }).catch(() => {});
+    if (!res.headersSent && !res.destroyed) reply(res, hub.rooms.get(room.id) === room ? 400 : 404, 'Upload failed');
+    return;
+  }
+  hub.stored(room, id, len, type);
+  reply(res, 201, JSON.stringify({ id }), { 'Content-Type': 'application/json' });
+}
+
+function download(req, res, room, fileId) {
+  const f = room.files.get(fileId); // server-generated ids only, so the path below can't escape the room folder
+  if (!f) return reply(res, 404, 'No such song');
+  const size = f.bytes;
+  let start = 0, end = size - 1, status = 200;
+  const headers = { 'Content-Type': f.type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=43200' };
+  if (req.headers.range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range.trim());
+    if (m && m[1]) { start = Number(m[1]); if (m[2]) end = Math.min(Number(m[2]), size - 1); }
+    else if (m && m[2]) start = Math.max(0, size - Number(m[2]));
+    if (!m || (!m[1] && !m[2]) || start > end || start >= size) {
+      return reply(res, 416, '', { 'Content-Range': `bytes */${size}` });
+    }
+    status = 206;
+    headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+  }
+  res.writeHead(status, { ...HEADERS, ...headers, 'Content-Length': end - start + 1 });
+  if (req.method === 'HEAD') return res.end();
+  createReadStream(join(DATA_DIR, room.id, fileId), { start, end }).on('error', () => res.destroy()).pipe(res);
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
-  if (url.pathname === '/api/ice') {
-    res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ iceServers: iceServers() }));
-  }
+  const api = /^\/api\/rooms\/([^/]+)\/tracks(?:\/([^/]+))?$/.exec(url.pathname);
+  if (api) return tracks(req, res, api[1], api[2], url.searchParams.get('t'));
   if (url.pathname === '/healthz') return res.end('ok');
   let path;
   try { path = normalize(join(PUBLIC, decodeURIComponent(url.pathname))); } catch { path = ''; }
@@ -43,7 +115,6 @@ const server = createServer(async (req, res) => {
   }
 });
 
-const hub = new RoomHub();
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 512 * 1024 });
 
 wss.on('connection', (ws) => {
@@ -53,8 +124,6 @@ wss.on('connection', (ws) => {
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
-    // Connection diagnostics only: no names, no chat text.
-    if (msg?.t === 'diag') return console.log(`diag room=${client.room} ${client.role} ${String(msg.s).slice(0, 80)}`);
     hub.handle(client, msg);
     if (msg?.t === 'create' || msg?.t === 'join') console.log(`${msg.t} room=${client.room ?? msg.room} id=${client.id}`);
   });

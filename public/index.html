@@ -116,7 +116,7 @@
           <input id="qSearch" class="input" type="search" placeholder="Search the queue…" aria-label="Search the queue" dir="auto">
           <button id="qClear" class="icon" type="button" aria-label="Clear the whole queue"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>
         </div>
-        <ul id="xfers" class="xfers listener-only" aria-label="Sending songs"></ul>
+        <ul id="xfers" class="xfers" aria-label="Uploading songs"></ul>
         <ol id="queue" class="qlist" aria-label="Queued songs"></ol>
         <div id="qEmpty" class="empty">
           <svg class="i xl" aria-hidden="true"><use href="#i-music"/></svg>
@@ -160,7 +160,7 @@
         </div>
 
         <div id="listenState" class="listen-state listener-only" aria-live="polite"></div>
-        <div id="lVolRow" class="vol listener-only">
+        <div id="lVolRow" class="vol">
           <button id="lMute" class="icon" type="button" aria-label="Mute"><svg class="i" aria-hidden="true"><use id="lMuteIcon" href="#i-vol"/></svg></button>
           <input id="lVolume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
         </div>
@@ -178,7 +178,7 @@
     <!-- cards under the player: previews of the queue, chat and people; "see all" opens the sheet -->
     <div id="cards" class="cards">
       <div id="iosLockTip" class="tip hide" role="note">
-        <p class="small">Keep Ba Ham open — iPhone pauses music when the screen is locked.</p>
+        <p class="small">Music keeps playing when your iPhone is locked. Use the lock screen to pause or skip.</p>
         <button class="icon" type="button" aria-label="Dismiss tip"><svg class="i sm" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <section class="card" aria-labelledby="upTitle">
@@ -230,21 +230,14 @@
 
 </div>
 
-<!-- settings (host) -->
+<!-- settings (host): this phone's EQ, and the sleep timer -->
 <section id="settingsSheet" class="sheet" role="dialog" aria-labelledby="setTitle">
   <div class="grab" aria-hidden="true"></div>
   <header><h2 id="setTitle">Playback settings</h2><button class="icon close" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></header>
   <div class="body">
-    <div class="setting">
-      <h3>Your phone's volume</h3>
-      <div class="vol">
-        <button id="muteBtn" class="icon" type="button" aria-label="Mute"><svg class="i" aria-hidden="true"><use id="muteIcon" href="#i-vol"/></svg></button>
-        <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Your phone's volume">
-      </div>
-      <p class="muted small">Doesn't change what they hear.</p>
-    </div>
-    <div class="setting">
+    <div id="eqSetting" class="setting">
       <h3>Equalizer</h3>
+      <p class="muted small">Only changes how it sounds on this phone.</p>
       <div id="eqPresets" class="seg" role="group" aria-label="Equalizer preset"></div>
       <div id="eqBands" class="eqbands"></div>
     </div>

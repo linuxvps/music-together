@@ -1,12 +1,10 @@
-# One VPS: app + automatic HTTPS (Caddy) + TURN relay (coturn).
+# One VPS: app + automatic HTTPS (Caddy).
 # Fill in .env (see .env.example), point DOMAIN's DNS at the VPS, then: docker compose up -d
 services:
   app:
     build: .
     restart: unless-stopped
-    environment:
-      TURN_URLS: turn:${DOMAIN}:3478?transport=udp,turn:${DOMAIN}:3478?transport=tcp
-      TURN_SECRET: ${TURN_SECRET}
+    volumes: [songs:/data] # temporary: wiped on start, each room's songs deleted when the room ends
 
   caddy:
     image: caddy:2-alpine
@@ -16,20 +14,6 @@ services:
     volumes: [caddy_data:/data]
     depends_on: [app]
 
-  coturn:
-    image: coturn/coturn:4.6
-    restart: unless-stopped
-    network_mode: host # TURN needs the real public IP and a wide UDP port range
-    command: >
-      -n --log-file=stdout
-      --listening-port=3478
-      --realm=${DOMAIN}
-      --use-auth-secret --static-auth-secret=${TURN_SECRET}
-      --min-port=49160 --max-port=49200
-      --no-cli --no-tls --no-dtls
-      --no-multicast-peers --denied-peer-ip=10.0.0.0-10.255.255.255
-      --denied-peer-ip=172.16.0.0-172.31.255.255 --denied-peer-ip=192.168.0.0-192.168.255.255
-      --total-quota=200 --bps-capacity=0
-
 volumes:
   caddy_data:
+  songs:

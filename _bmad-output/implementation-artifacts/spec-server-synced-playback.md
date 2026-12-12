@@ -2,7 +2,8 @@
 title: 'Server-synced playback: songs uploaded temporarily, every phone plays them itself, in sync, so locked phones never stop the music'
 type: 'feature'
 created: '2026-12-12'
-status: 'ready-for-dev'
+baseline_revision: 'b1d7b6f84e22e0e6bb5a131d2510ecf85189f438'
+status: 'in-progress'
 review_loop_iteration: 0
 followup_review_recommended: false
 context:

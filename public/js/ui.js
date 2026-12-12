@@ -41,9 +41,8 @@ export function setRowState(li, state) {
 export const queueCount = (states) => states.length
   ? `${states.filter((s) => s === 'played').length} played · ${states.filter((s) => s === 'upcoming').length} up next` : '';
 
-/** The Up next card: the next 3 upcoming songs of the shared queue. items: queue rows with a `state`. */
+/** The Up next card: the next 3 upcoming songs. items: queue rows with a `state`, in play order. */
 export function renderUpNext(items) {
-  // ponytail: display order; with shuffle on, the host may play a different one next. Needs the host to broadcast its play order to fix.
   const up = items.filter((t) => t.state === 'upcoming');
   $('upList').replaceChildren(...up.slice(0, 3).map((t) => { const li = queueRow(t); setRowState(li, 'upcoming'); return li; }));
   $('upCount').textContent = up.length ? `${up.length} up next` : '';

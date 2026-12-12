@@ -1,17 +1,17 @@
 // Browser E2E: npm run e2e [outdir]. Env: CHROME_PATH, PLAYWRIGHT_CORE (module path or specifier).
 import { tmpdir } from 'node:os';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
-import { writeFileSync, readFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, mkdtempSync, existsSync, readdirSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { vivid } from '../../public/js/format.js';
-import { join } from 'node:path';
 const PW = process.env.PLAYWRIGHT_CORE || 'C:/Users/nima/node_modules/playwright-core/index.mjs';
 const { chromium } = await import(isAbsolute(PW) ? pathToFileURL(PW).href : PW);
 const ROOT = fileURLToPath(new globalThis.URL('../../', import.meta.url));
 const OUT = process.argv[2] || tmpdir(), PORT = 18556, URL = `http://localhost:${PORT}`;
-function wav(path, secs = 30, rate = 44100) {
+const DATA = mkdtempSync(join(tmpdir(), 'baham-e2e-'));
+function wav(path, secs = 40, rate = 44100) {
   const n = secs * rate, b = Buffer.alloc(44 + n * 4);
   b.write('RIFF', 0); b.writeUInt32LE(36 + n * 4, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
   b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 4, 28);
@@ -22,7 +22,7 @@ function wav(path, secs = 30, rate = 44100) {
 const songs = ['Googoosh - Shab.wav', 'Ebi - Khalij.wav', 'Sine Test.wav'].map((n) => join(OUT, n));
 songs.forEach((s) => wav(s));
 async function startServer() {
-  const srv = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const srv = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((r) => srv.stdout.once('data', r));
   return srv;
 }
@@ -46,17 +46,19 @@ function png([r, g, b]) {
 }
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
 const errors = [];
-const trackPcs = () => {
-  const O = window.RTCPeerConnection; window.__pcs = []; window.RTCPeerConnection = function (...a) { const pc = new O(...a); window.__pcs.push(pc); return pc; }; window.RTCPeerConnection.prototype = O.prototype;
+let restarted = false; // errors after the server restart are tagged, so only they may be the expected 403s
+const instrument = () => {
+  window.__pcs = []; // nothing may open a WebRTC connection any more
+  const O = window.RTCPeerConnection; window.RTCPeerConnection = function (...a) { const pc = new O(...a); window.__pcs.push(pc); return pc; };
   const A = window.Audio; window.__audios = []; window.Audio = function (...a) { const x = new A(...a); window.__audios.push(x); return x; }; window.Audio.prototype = A.prototype;
   delete Navigator.prototype.wakeLock; // the site runs on plain HTTP, where there is no Wake Lock: exercise the video fallback
 };
 async function page(w = 390, h = 844, extra = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, ...extra });
-  await ctx.addInitScript(trackPcs);
+  await ctx.addInitScript(instrument);
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
-  p.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  p.on('console', (m) => m.type() === 'error' && errors.push(`${restarted ? 'R:' : ''}${m.text()}`));
   return p;
 }
 const within = (p, fn, arg, ms) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
@@ -70,10 +72,6 @@ const arabicLeft = (p, allowed = []) => p.evaluate((allowed) => {
 }, allowed);
 const ALLOWED = ['نیما', 'سارا', 'سلام عشقم 💞'];
 const seeAll = (id) => `#cards button[data-sheet="${id}"]`;
-// Layout audit: no horizontal scroll, nothing interactive off the sides of the first screen, transport/title/seek never overlap,
-// and on phones the play button is inside the first screen.
-// "true" = 125 % zoom. CSS `zoom` on <html> also scales vh units, so it can't model a zoomed phone; browser zoom
-// shrinks the CSS viewport instead, which is what we emulate: 360x640 at 125 % = a 288x512 CSS-px viewport.
 const VIEWPORTS = [[360, 640], [390, 664], [360, 640, true], [740, 360], [1280, 800]];
 async function layoutAudit(p, role) {
   for (const [w, h, big] of VIEWPORTS) {
@@ -100,11 +98,28 @@ async function layoutAudit(p, role) {
   await p.evaluate(() => scrollTo(0, 0));
   await p.setViewportSize({ width: 360, height: 640 });
 }
-const inboundAudio = async () => { const s = await window.__pcs.at(-1).getStats(); let r = {}; s.forEach((x) => { if (x.type === 'inbound-rtp' && x.kind === 'audio') r = { bytes: x.bytesReceived, energy: x.totalAudioEnergy }; }); return r; };
-// Keep-awake is active: the hidden video plays muted (or a wake lock is held).
+// Each page's playback position, normalised to one wall clock (all pages share this machine's Date.now()).
+const clock = (p) => p.evaluate(() => { const a = window.__audios[0]; return { t: a.currentTime - Date.now() / 1000, cur: a.currentTime, playing: !a.paused && a.readyState > 2, src: a.src.split('?')[0] }; });
+/** Waits until every page plays the same song within `tol` seconds of the others. Returns the spread (or a reason). */
+async function inSync(pages, tol = 0.5, ms = 10000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    const c = await Promise.all(pages.map(clock));
+    const ts = c.map((x) => x.t);
+    last = { spread: +(Math.max(...ts) - Math.min(...ts)).toFixed(3), playing: c.map((x) => x.playing), same: new Set(c.map((x) => x.src)).size === 1, at: c.map((x) => +x.cur.toFixed(2)) };
+    if (last.same && last.playing.every(Boolean) && last.spread < tol) return { ok: true, ...last };
+    await pages[0].waitForTimeout(250);
+  }
+  return { ok: false, ...last };
+}
+const titleIs = (p, t, ms = 3000) => within(p, (t) => document.getElementById('title').textContent === t, t, ms);
+const chatHas = (p, re, ms = 3000) => within(p, (src) => new RegExp(src).test(document.getElementById('chatLog').textContent), re, ms);
 const awake = () => import('/js/keepawake.js').then((k) => { const v = document.querySelector('video.keepawake'); return k.isOn() && (!v || (!v.paused && v.muted && v.getAttribute('aria-hidden') === 'true')); });
 const setHidden = (h) => { for (const [k, v] of [['hidden', h], ['visibilityState', h ? 'hidden' : 'visible']]) Object.defineProperty(document, k, { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); };
 const generatedArt = (p) => p.evaluate(() => document.getElementById('cover').src.startsWith('data:image/png') && !!document.documentElement.style.getPropertyValue('--amb'));
+const join_ = async (p, link, name) => { await p.goto(link); await p.fill('#listenerName', name); await p.click('#joinForm button'); };
+const seekTo = (p, v) => p.evaluate((v) => { const s = document.getElementById('seek'); s.value = v; s.dispatchEvent(new Event('change')); }, v);
 try {
   const host = await page();
   await host.goto(URL);
@@ -127,8 +142,9 @@ try {
   const fc = await chooser;
   check(!!fc, 'empty queue: "Add songs" opens a file chooser');
   if (fc) await fc.setFiles(songs); else await host.setInputFiles('#fileInput', songs);
-  await host.waitForFunction(() => document.querySelectorAll('#queue li').length === 3);
+  check(await within(host, () => document.querySelectorAll('#queue li').length === 3, null, 20000), 'host uploads 3 songs: all three are in the queue');
   check((await host.textContent('#title')) === 'Shab', 'title from filename');
+  check(readdirSync(DATA).length === 1 && readdirSync(join(DATA, readdirSync(DATA)[0])).length === 3, 'the songs are stored on the server, in the room folder');
   check(await within(host, () => document.getElementById('cover').src.startsWith('data:image/png') && !!document.documentElement.style.getPropertyValue('--amb'), null, 2000), 'no embedded cover: generated art and a page tint');
   check(/Alone · tap to invite/.test(await host.textContent('#statusText')), 'alone: status pill says waiting');
   await host.click('#statusPill');
@@ -136,7 +152,7 @@ try {
   check(await host.evaluate(() => document.getElementById('inviteSheet').classList.contains('open')), 'alone: status pill opens the invite sheet');
   await host.keyboard.press('Escape');
   await host.waitForTimeout(400);
-  await host.waitForTimeout(600);
+  check(await within(host, () => !window.__audios[0].paused && window.__audios[0].currentTime > 0.3, null, 5000), 'host plays the song itself, from the server');
   await shot(host, '04-host-playing-alone');
 
   const lis = await page();
@@ -149,69 +165,82 @@ try {
   check(true, 'listener connected');
   await host.waitForFunction(() => /سارا/.test(document.getElementById('statusText').textContent));
   check(await host.evaluate(() => document.getElementById('statusPill').dataset.sheet === 'peopleSheet'), 'status pill opens people once she joins');
-  await lis.waitForTimeout(2500);
-  const stats = await lis.evaluate(inboundAudio);
-  check(stats.bytes > 5000 && stats.energy > 0, `real audio arrives: ${stats.bytes} bytes, energy ${stats.energy?.toFixed(3)}`);
+  check(await chatHas(host, 'joined'), 'host chat: "‹name› joined"');
+  const s1 = await inSync([host, lis]);
+  check(s1.ok, `late joiner plays the same song in sync with the host ${JSON.stringify(s1)}`);
+  // Range: the audio element can seek anywhere in the song.
+  check(await lis.evaluate(() => { const a = window.__audios[0]; return a.seekable.length > 0 && a.seekable.start(0) === 0 && a.seekable.end(0) >= a.duration - 0.1; }), 'Range is used: the audio element\'s seekable range covers the whole song');
+  check(await lis.evaluate(() => window.__pcs.length === 0) && await host.evaluate(() => window.__pcs.length === 0), 'no WebRTC peer connections anywhere');
   await shot(lis, '06-listener-playing');
   await shot(host, '07-host-live');
 
-  // Keep the screen on: (a) both roles start keep-awake from the create/join click.
+  // Keep the screen on: both roles start keep-awake from the create/join click.
   check(await within(host, awake, null, 3000) && await within(lis, awake, null, 3000), 'keep-awake: host and listener each have a muted keep-awake video playing (HTTP, no Wake Lock)');
-  // (c) A lock on the listener: the page hides, the OS pauses the audio and the connection drops; on return it all comes back.
-  const pc0 = await lis.evaluate(() => window.__pcs.length);
-  await lis.evaluate(`(${setHidden})(true); window.__audios[0].pause(); window.__pcs.at(-1).close();`);
-  await lis.waitForTimeout(500);
-  await lis.evaluate(`(${setHidden})(false)`);
-  check(/Back — reconnecting audio/.test(await lis.textContent('#toastText')), 'listener back from a lock: toast "Back — reconnecting audio…"');
-  check(await within(lis, (n) => !window.__audios[0].paused && window.__pcs.length > n && window.__pcs.at(-1).connectionState === 'connected'
-    && /Listening with|paused/.test(document.getElementById('statusText').textContent), pc0, 5000), 'listener back from a lock: audio plays and a new connection is up within 5 s');
-  for (let i = 0; i < 30 && !((await lis.evaluate(inboundAudio)).bytes > 0); i++) await lis.waitForTimeout(100); // stats appear shortly after connect
-  const b1 = (await lis.evaluate(inboundAudio)).bytes;
-  await lis.waitForTimeout(1000);
-  const b2 = (await lis.evaluate(inboundAudio)).bytes;
-  check(b1 > 0 && b2 > b1, `listener back from a lock: real audio bytes increasing (${b1} → ${b2})`);
-  check(await lis.evaluate(() => window.__pcs.slice(0, -1).every((pc) => pc.connectionState === 'closed')), 'listener back from a lock: no duplicate peer connections');
+
+  // A third member: all three in step.
+  const lis2 = await page(360, 640);
+  await join_(lis2, link, 'Ava');
+  await lis2.waitForFunction(() => /Listening with|paused/.test(document.getElementById('statusText').textContent), null, { timeout: 15000 });
+  const s3 = await inSync([host, lis, lis2]);
+  check(s3.ok, `three members are in sync, every audio.currentTime within 0.5 s ${JSON.stringify(s3)}`);
+
+  // A lock on the listener: the OS pauses her audio while the page is hidden; on return it catches up.
+  // (Timers keep running in a headless "hidden" page, so the OS pause is simulated right before the page shows again.)
+  await lis.evaluate(`(${setHidden})(true)`);
+  await lis.waitForTimeout(1500);
+  await lis.evaluate(`window.__audios[0].pause(); (${setHidden})(false)`);
+  check(/Back — catching up/.test(await lis.textContent('#toastText')), 'listener back from a lock: toast "Back — catching up…"');
+  const back = await inSync([host, lis], 0.5, 6000);
+  check(back.ok, `listener back from a lock: playing again, in sync ${JSON.stringify(back)}`);
   check(await within(lis, awake, null, 3000), 'listener back from a lock: keep-awake active again');
 
-  // Co-DJ: the listener controls the host's playback and shares a song from her phone.
-  // Song 1 back to 0:03 first, so skipping it is never "played" however slow the join was.
-  await host.evaluate(() => { const s = document.getElementById('seek'); s.value = 100; s.dispatchEvent(new Event('change')); });
+  // Next by a listener: everyone switches within 1 s, and stays in sync. Song 1 back to 0:03 first, so skipping it is never "played".
+  await seekTo(host, 75);
+  await host.waitForTimeout(500);
   const title0 = await host.textContent('#title');
+  const t0 = Date.now();
   await lis.click('#nextBtn');
-  const changed = (t) => document.getElementById('title').textContent !== t;
-  check(await within(host, changed, title0, 3000) && await within(lis, changed, title0, 3000), 'listener Next: host and listener titles change within 3 s');
-  check(await within(host, () => /skipped/.test(document.getElementById('chatLog').textContent), null, 2000), 'host chat shows "‹name› skipped"');
-  // Seek near the end so the track finishes: it must show as played everywhere.
-  await lis.waitForFunction(() => document.getElementById('tDur').textContent !== '0:00');
-  await lis.evaluate(() => { const s = document.getElementById('seek'); s.value = 985; s.dispatchEvent(new Event('change')); });
+  const switched = await Promise.all([host, lis, lis2].map((p) => within(p, (t) => document.getElementById('title').textContent !== t && !window.__audios[0].src.includes('undefined'), title0, 1000)));
+  check(switched.every(Boolean), `a listener's Next moves all three to the next song within 1 s (${Date.now() - t0} ms)`);
+  const s4 = await inSync([host, lis, lis2], 0.5, 6000);
+  check(s4.ok && await lis.evaluate(() => window.__audios[0].currentTime < 8), `after Next all three play the next song from the start, in sync ${JSON.stringify(s4)}`);
+  check(await chatHas(host, 'skipped') && await chatHas(lis2, 'skipped'), 'chat shows "‹name› skipped" to everyone');
+  check(await host.evaluate(() => !document.querySelector('#queue li.played')), 'a skip at 0:03 does not mark the song played');
+
+  // Track end: seek near the end; the server advances once, and the finished song is played everywhere.
+  const title1 = await host.textContent('#title');
+  await seekTo(lis, 980);
   const playedRow = () => { const li = document.querySelector('#queue li.played'); return !!li && getComputedStyle(li.querySelector('.qs')).display !== 'none'; };
-  check(await within(host, playedRow, null, 6000) && await within(lis, playedRow, null, 3000), 'after a track ends, its row has the played class and check icon (host + listener)');
+  check(await within(host, playedRow, null, 8000) && await within(lis, playedRow, null, 3000), 'after a song ends, its row has the played class and check icon (host + listener)');
+  check(await within(host, (t) => document.getElementById('title').textContent !== t, title1, 3000), 'the room moved on to the next song by itself');
   check(/1 played · 1 up next/.test(await host.textContent('#qCount')), `queue header counts: ${await host.textContent('#qCount')}`);
+
+  // A listener adds a song: it is uploaded, then it's in everyone's queue "added by" her.
   const shared = join(OUT, 'Shared Song.wav');
-  wav(shared, 3);
+  wav(shared, 20);
   await lis.setInputFiles('#fileInput', shared);
   const byListener = () => [...document.querySelectorAll('#queue li')].some((li) => /Shared Song/.test(li.textContent) && /added by.*سارا/.test(li.textContent));
-  check(await within(host, byListener, null, 10000) && await within(lis, byListener, null, 3000), 'listener adds a wav: host and listener queues show it "added by" her');
-  check(await within(host, () => /added a song/.test(document.getElementById('chatLog').textContent), null, 4000), 'host chat shows "‹name› added a song"');
+  check(await within(host, byListener, null, 10000) && await within(lis2, byListener, null, 3000), 'listener uploads a wav: host and others show it "added by" her');
+  check(await chatHas(host, 'added a song', 4000), 'host chat shows "‹name› added a song"');
+  check(await lis.evaluate(() => !document.querySelector('#xfers li')), 'upload progress row is gone after a successful upload');
   check(await generatedArt(lis), 'listener: generated art from title + artist, page tinted');
   await lis.click(seeAll('queueSheet'));
   await lis.waitForTimeout(400);
   await shot(lis, '06c-listener-queue');
-  // (a) Tapping a queue row plays that song on the host.
+  // A listener taps a queue row: everyone plays it.
   await lis.click('#queue li:has-text("Shab") .qplay');
-  check(await within(host, () => document.getElementById('title').textContent === 'Shab', null, 3000)
-    && await within(host, () => /picked/.test(document.getElementById('chatLog').textContent), null, 2000), 'listener taps a queue row: host plays it, chat says "picked"');
+  check(await titleIs(host, 'Shab') && await titleIs(lis2, 'Shab') && await chatHas(host, 'picked'), 'listener taps a queue row: everyone plays it, chat says "picked"');
   await lis.keyboard.press('Escape');
   await lis.waitForTimeout(400);
-  // (b) Pause / resume / previous from the listener.
-  const hostLine = (re) => within(host, (src) => new RegExp(src).test(document.getElementById('chatLog').textContent), re, 3000);
-  const hostPlay = (label) => within(host, (l) => document.getElementById('playBtn').getAttribute('aria-label') === l, label, 3000);
+  // Pause / resume / previous from the listener.
+  const paused = (p, yes) => within(p, (y) => window.__audios[0].paused === y && document.getElementById('playBtn').getAttribute('aria-label') === (y ? 'Play' : 'Pause'), yes, 3000);
   await lis.click('#playBtn');
-  check(await hostPlay('Play') && await hostLine('paused'), 'listener Pause pauses the host, chat says "paused"');
+  check(await paused(host, true) && await paused(lis2, true) && await chatHas(host, 'paused'), 'listener Pause pauses everyone, chat says "paused"');
+  check(await within(lis2, () => /^Paused$/.test(document.getElementById('listenState').textContent), null, 2000), 'pause shows on another listener');
   await lis.click('#playBtn');
-  check(await hostPlay('Pause') && await hostLine('resumed'), 'listener Play resumes the host, chat says "resumed"');
+  check(await paused(host, false) && await paused(lis2, false) && await chatHas(host, 'resumed'), 'listener Play resumes everyone, chat says "resumed"');
   await lis.click('#prevBtn');
-  check(await hostLine('went back'), 'listener Previous: chat says "went back"');
+  check(await chatHas(host, 'went back'), 'listener Previous: chat says "went back"');
 
   // Chat from the card: the other side sees it in its own card preview.
   await lis.fill('#cardChatInput', 'سلام عشقم 💞');
@@ -230,40 +259,36 @@ try {
   await host.click(seeAll('queueSheet'));
   await host.waitForTimeout(400);
   await shot(host, '09-host-queue');
-  await host.click('#queue li:nth-child(2) .rm');
-  await host.waitForFunction(() => document.querySelectorAll('#queue li').length === 3);
-  await host.click('#toastAct');
-  await host.waitForFunction(() => document.querySelectorAll('#queue li').length === 4);
-  check(true, 'remove + undo works');
+  // Remove (host): the song leaves everyone's queue, and its file leaves the server.
+  const roomDir = join(DATA, readdirSync(DATA)[0]);
+  await host.click('#queue li:has-text("Sine Test") .rm');
+  check(await within(lis, () => document.querySelectorAll('#queue li').length === 3, null, 3000) && readdirSync(roomDir).length === 3, 'host removes a song: gone from everyone\'s queue and from the server');
   await host.keyboard.press('Escape');
   await host.waitForTimeout(400);
   await host.click('#settingsBtn');
   await host.waitForTimeout(400);
+  check(await host.isVisible('#eqSetting'), 'settings: EQ shown off iOS (Web Audio applies it on this phone)');
   await shot(host, '10-settings');
   await host.keyboard.press('Escape');
   await host.waitForTimeout(400);
 
-  await host.click('#playBtn');
-  await lis.waitForFunction(() => /^Paused$/.test(document.getElementById('listenState').textContent));
-  check(true, 'pause shows on listener');
   await host.focus('#shuffleBtn');
   await host.keyboard.press('Space');
-  check((await host.getAttribute('#shuffleBtn', 'aria-pressed')) === 'true', 'Space on focused button presses it (no hijack)');
-  // (e) The listener's Up next card matches the host's.
-  const upNext = () => ({ rows: [...document.querySelectorAll('#upList .qt')].map((e) => e.textContent), count: document.getElementById('upCount').textContent });
+  check(await within(lis, () => document.getElementById('shuffleBtn').getAttribute('aria-pressed') === 'true', null, 3000), 'Space on the focused shuffle button turns shuffle on for everyone (no hijack)');
+  // The listener's Up next card matches the host's.
+  const upNext = () => JSON.stringify({ rows: [...document.querySelectorAll('#upList .qt')].map((e) => e.textContent), count: document.getElementById('upCount').textContent });
   const hostUp = await host.evaluate(upNext);
-  check(hostUp.rows.length > 0 && await within(lis, (h) => JSON.stringify({ rows: [...document.querySelectorAll('#upList .qt')].map((e) => e.textContent), count: document.getElementById('upCount').textContent }) === h, JSON.stringify(hostUp), 3000),
-    `listener Up next card matches the host ${JSON.stringify(hostUp)}`);
-  // (d) Tapping an Up next row plays it, on the host and from the listener.
+  check(JSON.parse(hostUp).rows.length > 0 && await within(lis, (h) => JSON.stringify({ rows: [...document.querySelectorAll('#upList .qt')].map((e) => e.textContent), count: document.getElementById('upCount').textContent }) === h, hostUp, 3000),
+    `listener Up next card matches the host ${hostUp}`);
+  // Tapping an Up next row plays it, on the host and from the listener.
   for (const [p, who] of [[host, 'host'], [lis, 'listener']]) {
     const want = await host.textContent('#upList li:first-child .qt');
     await p.waitForFunction((t) => document.querySelector('#upList li:first-child .qt')?.textContent === t && document.getElementById('title').textContent !== t, want);
     await p.click('#upList li:first-child .qplay');
-    check(await within(host, (t) => document.getElementById('title').textContent === t, want, 3000) && await within(lis, (t) => document.getElementById('title').textContent === t, want, 3000), `${who} taps an Up next row: "${want}" plays`);
+    check(await titleIs(host, want) && await titleIs(lis, want), `${who} taps an Up next row: "${want}" plays`);
   }
-  // (f) The People card names the other person.
   check(/سارا/.test(await host.textContent('#peopleCard')) && /نیما/.test(await lis.textContent('#peopleCard')), 'People card: host sees the listener, listener sees the host');
-  // (h) A message from the host shows as unread in the listener's top bar while the Chat card is off screen.
+  // A message from the host shows as unread in the listener's top bar while the Chat card is off screen.
   await lis.evaluate(() => scrollTo(0, 0));
   await lis.waitForTimeout(300);
   await host.fill('#cardChatInput', 'hi from the host');
@@ -273,32 +298,67 @@ try {
   check(await within(lis, () => document.querySelector('#chatTopBtn .badge').classList.contains('hide'), null, 3000), 'top-bar chat button scrolls to the Chat card, which clears unread');
   for (const [p, n] of [[host, 'host'], [lis, 'listener']]) { const left = await arabicLeft(p, ALLOWED); check(!left.length, `no Persian UI text on ${n} ${left.length ? JSON.stringify(left.slice(0, 5)) : ''}`); }
 
-  // (b) Keep screen on, turned off: released, and the choice survives a reload.
+  // Keep screen on, turned off: released, and the choice survives a reload.
   await host.click('#keepAwake');
   check(await host.evaluate(() => import('/js/keepawake.js').then((k) => !k.isOn() && document.querySelector('video.keepawake')?.paused !== false)), 'keep-awake toggle off: released');
-  // (c) Played state survives a host reload.
   await host.reload();
   await host.waitForFunction(() => document.getElementById('inviteLink').value.includes('?r='));
   await host.waitForTimeout(500);
   check(await host.evaluate(() => import('/js/keepawake.js').then((k) => !document.getElementById('keepAwake').checked && !k.isOn())), 'keep-awake toggle off: still off after a reload');
   await host.click('#keepAwake');
   check(await within(host, awake, null, 3000), 'keep-awake toggle on again: active');
-  check(await within(host, () => !!document.querySelector('#queue li.played'), null, 8000), 'played rows survive a host reload');
-  await lis.waitForFunction(() => /Listening with|paused/.test(document.getElementById('statusText').textContent), null, { timeout: 15000 });
+  check(await within(host, () => !!document.querySelector('#queue li.played'), null, 5000), 'after a host reload the queue and played rows come from the server');
+  const s5 = await inSync([host, lis, lis2], 0.5, 8000);
+  check(s5.ok, `a reloaded host re-syncs with the others ${JSON.stringify(s5)}`);
 
-  // Server restart (a deploy): rooms are in memory. The listener rejoins first and must wait, not die; the host then recreates the same room.
-  await host.context().setOffline(true);
+  // Close the host page entirely: the others keep playing, and the server still moves to the next song.
+  const hostSession = await host.evaluate(() => sessionStorage.getItem('baham.host'));
+  const hostCtx = host.context();
+  await host.close();
+  await lis.waitForTimeout(1500);
+  const alone = await inSync([lis, lis2], 0.5, 5000);
+  check(alone.ok, `host page closed: the two listeners keep playing, in sync ${JSON.stringify(alone)}`);
+  check(await chatHas(lis, 'نیما.? left'), 'host page closed: chat says the host left');
+  const before = await lis.textContent('#title');
+  await seekTo(lis2, 985);
+  check(await within(lis, (t) => document.getElementById('title').textContent !== t, before, 8000) && await within(lis2, (t) => document.getElementById('title').textContent !== t, before, 3000),
+    'host page closed: the server advances to the next song for the listeners');
+  const alone2 = await inSync([lis, lis2], 0.5, 6000);
+  check(alone2.ok, `host page closed: the next song plays in sync ${JSON.stringify(alone2)}`);
+  // Reopen the host page (same tab session): it reclaims the room and joins the timeline.
+  const host2 = await hostCtx.newPage();
+  host2.on('pageerror', (e) => errors.push(e.message));
+  await host2.goto(URL);
+  await host2.evaluate((s) => sessionStorage.setItem('baham.host', s), hostSession);
+  await host2.goto(`${URL}/?host`);
+  await host2.waitForFunction(() => document.getElementById('inviteLink').value.includes('?r='));
+  check((await host2.inputValue('#inviteLink')) === link, 'reopened host: same room, same link');
+  const s6 = await inSync([host2, lis, lis2], 0.5, 8000);
+  check(s6.ok, `reopened host re-syncs to the current position ${JSON.stringify(s6)}`);
+
+  // A late joiner is in sync too.
+  const late = await page(360, 640);
+  await join_(late, link, 'Ben');
+  await late.waitForFunction(() => /Listening with|paused/.test(document.getElementById('statusText').textContent), null, { timeout: 15000 });
+  const s7 = await inSync([host2, lis, late], 0.5, 8000);
+  check(s7.ok, `a late joiner starts at the room's position, in sync ${JSON.stringify(s7)}`);
+  await late.context().close();
+  await lis2.context().close();
+
+  // Server restart (a deploy): rooms are in memory and files are wiped. The listener waits; the host recreates the same room.
+  await host2.context().setOffline(true);
+  restarted = true;
   server.kill();
   await new Promise((r) => server.once('exit', r));
   server = await startServer();
-  check(await within(lis, () => /dropped for a moment/.test(document.getElementById('panelTitle').textContent) && !document.getElementById('panel').classList.contains('hide'), null, 15000),
-    'server restart: listener rejoining an empty server waits ("dropped for a moment"), not "closed"');
-  await host.context().setOffline(false);
-  const titleNow = await host.textContent('#title');
-  check(await within(lis, (t) => document.getElementById('title').textContent === t && /Listening with|paused/.test(document.getElementById('statusText').textContent)
-    && !document.getElementById('np').classList.contains('hide') && window.__pcs.at(-1)?.connectionState === 'connected' && document.querySelectorAll('#queue li').length > 0, titleNow, 40000),
-    'server restart: listener reconnects to the same room with track, queue and audio restored');
-  check((await host.inputValue('#inviteLink')) === link, 'server restart: the invite link stays the same');
+  check(!existsSync(roomDir), 'server restart: the old room files are wiped on startup');
+  check(await within(lis, () => /restarting/.test(document.getElementById('panelTitle').textContent) && !document.getElementById('panel').classList.contains('hide'), null, 15000),
+    'server restart: listener rejoining an empty server waits ("The room is restarting"), not "closed"');
+  await host2.context().setOffline(false);
+  check(await within(lis, () => /Room restarted — add songs again/.test(document.getElementById('chatLog').textContent) && document.querySelectorAll('#queue li').length === 0
+    && /Pick your first song/.test(document.getElementById('panelTitle').textContent), null, 40000), 'server restart: listener is back in the same room, told "Room restarted — add songs again", queue empty');
+  check(await chatHas(host2, 'Room restarted', 5000), 'server restart: the host is told too');
+  check((await host2.inputValue('#inviteLink')) === link, 'server restart: the invite link stays the same');
 
   const bad = await page();
   await bad.goto(`${URL}/?r=zzzzzz&n=x`);
@@ -319,11 +379,10 @@ try {
   await ph.waitForTimeout(400);
   await ph.keyboard.press('Escape');
   await ph.setInputFiles('#fileInput', songs);
-  await ph.waitForFunction(() => document.querySelectorAll('#queue li').length === 3 && !document.querySelector('#stage').classList.contains('idle'));
+  await ph.waitForFunction(() => document.querySelectorAll('#queue li').length === 3 && !document.querySelector('#stage').classList.contains('idle'), null, { timeout: 20000 });
   await ph.waitForTimeout(600);
   check(await ph.evaluate(() => !document.getElementById('stage').classList.contains('paused')), '360x640 host is playing');
   await shot(ph, '13-phone-360x640');
-  // Cards under the player: visible by scrolling, no tab needed; each "see all" opens its sheet.
   const cards = await ph.evaluate(() => ({
     n: [...document.querySelectorAll('#cards .card')].filter((c) => c.offsetHeight > 0).length,
     below: document.getElementById('cards').getBoundingClientRect().top >= document.getElementById('playBtn').getBoundingClientRect().bottom,
@@ -341,35 +400,31 @@ try {
   await ph.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await shot(ph, '13b-phone-cards');
   await layoutAudit(ph, 'host');
-  // The same layout audit for a listener.
   const pl = await page(360, 640, { isMobile: true, hasTouch: true });
-  await pl.goto(await ph.inputValue('#inviteLink'));
-  await pl.fill('#listenerName', 'Sara');
-  await pl.click('#joinForm button');
+  await join_(pl, await ph.inputValue('#inviteLink'), 'Sara');
   await pl.waitForFunction(() => /Listening with|paused/.test(document.getElementById('statusText').textContent) && !document.getElementById('np').classList.contains('hide'), null, { timeout: 15000 });
   await pl.waitForTimeout(600);
-  // (e) A late joiner sees the whole queue at once.
   check(await within(pl, (n) => document.querySelectorAll('#queue li').length === n, await ph.evaluate(() => document.querySelectorAll('#queue li').length), 3000), 'late joiner sees the same queue length as the host');
   await shot(pl, '14-phone-listener-360x640');
   await layoutAudit(pl, 'listener');
-  // (d) Run out the queue (repeat off), then share a song: it starts playing.
+  // Run out the queue (repeat off), then share a song: it starts playing for everyone.
   await pl.click(seeAll('queueSheet'));
   await pl.waitForTimeout(400);
   check(await pl.evaluate(() => document.getElementById('queueSheet').classList.contains('open')), 'listener opens the queue sheet from the card');
   await pl.click('#queue li:has-text("Sine Test") .qplay');
   await pl.keyboard.press('Escape');
-  await ph.waitForFunction(() => document.getElementById('title').textContent === 'Sine Test' && document.getElementById('tDur').textContent !== '0:00');
-  await pl.waitForFunction(() => document.getElementById('title').textContent === 'Sine Test' && document.getElementById('tDur').textContent !== '0:00');
-  await pl.evaluate(() => { const s = document.getElementById('seek'); s.value = 985; s.dispatchEvent(new Event('change')); });
-  const ranOut = await within(ph, () => document.getElementById('playBtn').getAttribute('aria-label') === 'Play' && [...document.querySelectorAll('#queue li.played')].some((li) => /Sine Test/.test(li.textContent)), null, 6000);
+  await titleIs(ph, 'Sine Test');
+  await titleIs(pl, 'Sine Test');
+  await seekTo(pl, 985);
+  const ranOut = await within(ph, () => document.getElementById('playBtn').getAttribute('aria-label') === 'Play' && [...document.querySelectorAll('#queue li.played')].some((li) => /Sine Test/.test(li.textContent)), null, 8000);
   await pl.setInputFiles('#fileInput', shared);
-  check(ranOut && await within(ph, () => document.getElementById('title').textContent === 'Shared Song', null, 10000), 'queue ran out (last song marked played), a shared song then starts playing');
+  check(ranOut && await titleIs(ph, 'Shared Song', 10000) && await titleIs(pl, 'Shared Song', 3000), 'queue ran out (last song marked played), a shared song then starts playing for everyone');
   await ph.reload();
   await ph.waitForFunction(() => document.getElementById('inviteLink').value.includes('?r='));
   await ph.waitForTimeout(600);
   check(!(await ph.evaluate(() => document.getElementById('inviteSheet').classList.contains('open'))), 'invite sheet does not reopen after a host reload');
 
-  // A bigger room: one host, five listeners. Each gets real audio and the host lowers each upload's bitrate.
+  // A bigger room: one host, five listeners, all playing the same song in step.
   const mh = await page();
   await mh.goto(URL);
   await mh.fill('#hostName', 'Many');
@@ -379,15 +434,10 @@ try {
   await mh.keyboard.press('Escape');
   await mh.setInputFiles('#fileInput', songs);
   const mlink = await mh.inputValue('#inviteLink'), NAMES = ['Ava', 'Ben', 'Cyrus', 'Dara', 'Elham'];
-  const crowd = await Promise.all(NAMES.map(async (n) => { const p = await page(360, 640); await p.goto(mlink); await p.fill('#listenerName', n); await p.click('#joinForm button'); return p; }));
-  const joined = await Promise.all(crowd.map((p) => within(p, () => /Listening with|paused/.test(document.getElementById('statusText').textContent) && window.__pcs.at(-1)?.connectionState === 'connected', null, 30000)));
-  check(joined.every(Boolean), `5 listeners all connect ${JSON.stringify(joined)}`);
-  await mh.waitForTimeout(3000);
-  const heard = await Promise.all(crowd.map((p) => p.evaluate(inboundAudio)));
-  check(heard.every((a) => a.bytes > 5000 && a.energy > 0), `each of the 5 receives real audio ${JSON.stringify(heard)}`);
+  const crowd = await Promise.all(NAMES.map(async (n) => { const p = await page(360, 640); await join_(p, mlink, n); return p; }));
+  const many = await inSync([mh, ...crowd], 0.5, 20000);
+  check(many.ok, `host + 5 listeners all play in sync ${JSON.stringify(many)}`);
   check(await within(mh, (ns) => ns.every((n) => document.getElementById('peopleList').textContent.includes(n)), NAMES, 5000), 'host people list names all 5');
-  const rates = await mh.evaluate(() => window.__pcs.filter((pc) => pc.connectionState === 'connected').map((pc) => pc.getSenders().find((x) => x.track)?.getParameters().encodings?.[0]?.maxBitrate));
-  check(rates.length === 5 && rates.every((b) => b === 96000), `5 listeners: each host sender capped at 96 kbps ${JSON.stringify(rates)}`);
   for (const p of [...crowd, mh]) await p.context().close();
 
   const desk = await page(1280, 800);
@@ -395,7 +445,7 @@ try {
   await desk.fill('#hostName', 'Nima');
   await desk.click('#createForm button');
   await desk.setInputFiles('#fileInput', songs);
-  await desk.waitForFunction(() => document.querySelectorAll('#queue li').length === 3);
+  await desk.waitForFunction(() => document.querySelectorAll('#queue li').length === 3, null, { timeout: 20000 });
   await desk.waitForTimeout(500);
   await shot(desk, '12-desktop-host');
   const BLUE = [30, 144, 255];
@@ -403,21 +453,22 @@ try {
   id3Song(coverSong, png(BLUE));
   id3Song(brokenSong, Buffer.from('definitely not an image'), 'image/jpeg');
   await desk.setInputFiles('#fileInput', [coverSong, brokenSong]);
-  await desk.waitForFunction(() => document.querySelectorAll('#queue li').length === 5);
+  await desk.waitForFunction(() => document.querySelectorAll('#queue li').length === 5, null, { timeout: 10000 });
   await desk.keyboard.press('Escape'); // the fresh room's invite sheet
   await desk.waitForTimeout(400);
   await desk.click(seeAll('queueSheet'));
   await desk.waitForTimeout(400);
   await desk.click('#queue li:has-text("Cover Song") .qplay');
   const amb = vivid(BLUE).join(' ');
-  check(await within(desk, (a) => document.getElementById('title').textContent === 'Cover Song' && document.getElementById('cover').src.startsWith('blob:')
-    && document.documentElement.style.getPropertyValue('--amb') === a, amb, 4000), `embedded cover: #cover is the blob, page tint follows it (${amb})`);
+  check(await within(desk, (a) => document.getElementById('title').textContent === 'Cover Song' && document.getElementById('cover').src.startsWith('data:image/jpeg')
+    && document.documentElement.style.getPropertyValue('--amb') === a, amb, 4000), `embedded cover: #cover is the uploaded thumbnail, page tint follows it (${amb})`);
   await shot(desk, '12b-desktop-cover');
   await desk.click('#queue li:has-text("Broken Cover") .qplay');
   await desk.waitForTimeout(1000);
   check(await desk.evaluate(() => document.getElementById('title').textContent === 'Broken Cover' && document.getElementById('cover').src.startsWith('data:image/png')), 'corrupt embedded cover: generated art instead');
-  // The server restart above makes reconnect attempts fail on purpose.
-  const real = errors.filter((e) => !/WebSocket connection|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED/.test(e));
+  // The server restart above makes reconnect attempts fail on purpose, and songs still loading from the old room
+  // instance get 403 (same room id, new tokens) until the page has rejoined.
+  const real = errors.filter((e) => !/WebSocket connection|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_REFUSED/.test(e) && !/^R:.*status of 403/.test(e));
   check(real.length === 0, `no page errors ${real.length ? JSON.stringify(real.slice(0, 5)) : ''}`);
 } catch (e) { console.log('FAIL', e.message.split('\n').slice(0, 6).join(' | ')); process.exitCode = 1; }
 finally { await browser.close(); server.kill(); }
